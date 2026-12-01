@@ -226,6 +226,37 @@ pub fn display_name(file_name: &str) -> String {
     stem.to_string()
 }
 
+/// The map's name in the replay header's XML (`<challenge uid=... name=...>`), format codes removed.
+fn replay_map_name(bytes: &[u8]) -> Option<String> {
+    let head = &bytes[..bytes.len().min(64 * 1024)];
+    let text = String::from_utf8_lossy(head);
+    let h = text.find("<header type=\"replay\"")?;
+    let xml = &text[h..];
+    let xml = match xml.find("</header>") {
+        Some(e) => &xml[..e + 9],
+        None => xml,
+    };
+    let name = crate::serverquery::strip_format(&xml_attr(xml, "challenge", "name")?);
+    let name = name.trim().to_string();
+    (!name.is_empty()).then_some(name)
+}
+
+/// The file name and shown name a replay goes to TMX with: the way the game saves a replay,
+/// "PS-Short-Desert 2(01'14''76)", from the map name and time in its header. An autosave's own name
+/// ("Kiemmas_$nPS-Short-Desert 2", a tester's report 2026-12-01) is only kept when the header has no
+/// map name or no time.
+pub fn upload_names(file_name: &str, bytes: &[u8], time_ms: Option<i64>) -> (String, String) {
+    let time = time_ms.filter(|t| *t > 0).or(replay_meta(bytes).best_ms).filter(|t| *t > 0);
+    if let (Some(map), Some(t)) = (replay_map_name(bytes), time) {
+        let cs = t / 10;
+        let shown = format!("{map}({:02}'{:02}''{:02})", cs / 6000, (cs / 100) % 60, cs % 100);
+        let file: String = shown.chars().map(|c| if "\\/:*?\"<>|".contains(c) || c.is_control() { '_' } else { c }).collect();
+        return (format!("{file}.Replay.Gbx"), shown);
+    }
+    let shown = crate::serverquery::strip_format(&display_name(file_name));
+    (file_name.to_string(), shown)
+}
+
 // ------------------------------------------------------------------ queue
 
 #[derive(Debug, Clone, PartialEq)]
@@ -867,7 +898,8 @@ impl Service {
         }
         let skip_unlisted = source != "manual" && unlisted_own_run(site, &bytes, &live_lookup);
         let mut i = self.inner.lock().unwrap();
-        let job = make_job(game, site, file_name, display_name(file_name), time_hint, source, bytes, ModRef::None);
+        let (file_name, shown) = upload_names(file_name, &bytes, time_hint);
+        let job = make_job(game, site, &file_name, shown, time_hint, source, bytes, ModRef::None);
         if skip_unlisted {
             if i.cfg.done.iter().any(|d| *d == job.sha) {
                 return Ok(());
@@ -1194,8 +1226,16 @@ pub fn take_mod_job(svc: &Service, port: u16, job: ModJob, bytes: Result<Vec<u8>
     // The file could not be fetched: try again on the next offer.
     let Ok(bytes) = bytes else { return None };
     let name = if job.file_name.is_empty() { "replay.Replay.Gbx".to_string() } else { job.file_name.clone() };
-    let map = if job.map_name.is_empty() { display_name(&name) } else { job.map_name.clone() };
-    let j = make_job(game, host, &name, map, Some(job.time_ms).filter(|t| *t > 0), "mod", bytes, ModRef::Bridge { port, id: job.id.clone(), told: false });
+    let time = Some(job.time_ms).filter(|t| *t > 0);
+    let from_header = replay_map_name(&bytes).is_some();
+    let (name, shown) = upload_names(&name, &bytes, time);
+    // The mod's map name only when the header gave none (then `shown` is the file's own name).
+    let map = if !from_header && !job.map_name.is_empty() {
+        crate::serverquery::strip_format(&job.map_name)
+    } else {
+        shown
+    };
+    let j = make_job(game, host, &name, map, time, "mod", bytes, ModRef::Bridge { port, id: job.id.clone(), told: false });
     if unlisted {
         i.cfg.mark_job_done(&j);
         i.cfg.add_history(history_of(&j, "skipped", NOT_ON_TMX, None, now));
@@ -1825,6 +1865,21 @@ mod tests {
         b.extend_from_slice(format!("<header type=\"replay\" exever=\"2.11.26\"><challenge uid=\"UID123\"/><times best=\"25120\" respawns=\"0\" stuntscore=\"0\" validable=\"{}\"/></header>", if validable { 1 } else { 0 }).as_bytes());
         b.extend_from_slice(tag.as_bytes());
         b
+    }
+
+    #[test]
+    fn upload_name_is_the_map_and_time_not_the_autosave_file() {
+        // A tester's upload 2026-12-01: the autosave "Kiemmas_$nPS-Short-Desert 2" went up under that name.
+        let mut b = b"GBX\x06\x00BUCR".to_vec();
+        b.extend_from_slice(b"<header type=\"replay\" exever=\"2.11.26\"><challenge uid=\"U\" name=\"$nPS-Short-Desert 2\" author=\"a\"/><times best=\"74760\" respawns=\"0\" validable=\"1\"/></header>");
+        let (file, shown) = upload_names("Kiemmas_$nPS-Short-Desert 2.Replay.Gbx", &b, None);
+        assert_eq!(shown, "PS-Short-Desert 2(01'14''76)");
+        assert_eq!(file, "PS-Short-Desert 2(01'14''76).Replay.Gbx");
+        // The time the mod reports wins over the header's.
+        assert_eq!(upload_names("x.Replay.Gbx", &b, Some(25120)).1, "PS-Short-Desert 2(00'25''12)");
+        // No map name in the header: the file keeps its name, shown without format codes.
+        let (file, shown) = upload_names("Kiemmas_$nA01.Replay.Gbx", &replay_bytes("t", true), None);
+        assert_eq!((file.as_str(), shown.as_str()), ("Kiemmas_$nA01.Replay.Gbx", "Kiemmas_A01"));
     }
 
     fn svc() -> (tempfile::TempDir, Service) {

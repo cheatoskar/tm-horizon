@@ -5,6 +5,12 @@
 Windows, plus Linux experimental (AppImage built on Ubuntu 22.04, Arch package), built with
 `TMHUB_RELEASE_PREVIEW=1`. Release text: `docs/release/notes-0.5.6.md`.
 
+- Statistics: replays of Nations ESWC, Sunrise and Original are read again (they all counted as empty). Their
+- TMX upload: a replay goes up as the game names it, "PS-Short-Desert 2(01'14''76)", not under the autosave's file name with its format codes.
+  header chunks carry the old id 0x2403F000/0x2403F001 (version 4, nickname but no login), which the replay reader
+  did not know; the header cache moves to `stats-headers-v5.json` so the empty entries are read again.
+- Home: Active mods shows Horizon Client and its switched-on modules on ESWC, Sunrise and Original (it lives in the
+  game folder there, not in a TMLoader profile, so the list stayed empty).
 - Horizon Client on ESWC, Sunrise and Original: install and update put in every module plugin of the package
   (Autosave, Controller fix, WR Hunter and the others), through the same path as a single module install (same
   backup, settings files kept). Before, only the loader and `host.dll` were written and each module needed its own

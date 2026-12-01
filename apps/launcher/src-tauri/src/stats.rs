@@ -143,7 +143,9 @@ pub struct Head {
 /// Version of the cache file layout. A file with another version is ignored (and set aside), so a
 /// format change never reads old entries wrongly.
 /// 4: replays with the old header class id 0x2407E000 (most TMNF/TMUF replays) are read now; v3 cached them empty.
-pub const CACHE_VERSION: u32 = 4;
+/// 5: replays with the old header chunk ids 0x2403F000/0x2403F001 (Nations ESWC, Sunrise, Original, and their
+///    campaign replays in TMUF) are read now; v4 cached them empty, so those games showed no runs.
+pub const CACHE_VERSION: u32 = 5;
 /// Entries kept at most (about 250 bytes each: a few MB for the biggest folders).
 const CACHE_MAX: usize = MAX_FILES * 2 + 4_000;
 
@@ -162,7 +164,7 @@ pub struct HeadCache {
 }
 
 fn cache_file(cache: &Path) -> PathBuf {
-    cache.join("stats-headers-v4.json")
+    cache.join(format!("stats-headers-v{CACHE_VERSION}.json"))
 }
 
 impl HeadCache {
@@ -1402,7 +1404,7 @@ pub mod cmd {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gbx::tests::replay_sample_run;
+    use crate::gbx::tests::{legacy_replay_sample, replay_sample_run};
 
     fn put(p: &Path, b: &[u8]) {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -1660,6 +1662,75 @@ mod tests {
         let rep = build(Input { folders: folders(Some(docs.path()), &|_| None), copies: vec![], only: None, cache_dir: cache.path(), playtime: Default::default(), sessions: vec![], host_dir: None, now_ms: 1_800_000_000_000 });
         assert_eq!(rep.foreign, 1, "only the downloaded record is someone else's");
         assert_eq!(rep.games[0].runs, 8);
+    }
+
+    /// ESWC, Sunrise and Original: replays in `GameData\Tracks\Replays` (Autosaves from the game or the
+    /// Horizon Client's autosave module) count as runs, own by the autosaves' nickname (no login in these
+    /// headers), a downloaded ghost by another driver does not.
+    #[test]
+    fn legacy_games_count_their_replays() {
+        let games = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let dir = |g: &str| games.path().join(g);
+        let r = |g: &str| dir(g).join("GameData").join("Tracks").join("Replays");
+        put(&r("eswc").join("Autosaves").join("cheatoskar_A-0.Replay.gbx"), &legacy_replay_sample(0x2403_F000, "cheatoskar", "Stadium", "uA0", 4400));
+        put(&r("eswc").join("Autosaves").join("cheatoskar_A-1.Replay.gbx"), &legacy_replay_sample(0x2407_E000, "cheatoskar", "Stadium", "uA1", 15230));
+        put(&r("eswc").join("A-1_cheatoskar.Replay.Gbx"), &legacy_replay_sample(0x2407_E000, "cheatoskar", "Stadium", "uA1", 15990));
+        put(&r("eswc").join("Downloaded").join("wr.Replay.Gbx"), &legacy_replay_sample(0x2407_E000, "someone", "Stadium", "uA1", 14000));
+        put(&r("sunrise").join("Autosaves").join("cheatoskar_Forest Jump.Replay.gbx"), &legacy_replay_sample(0x2403_F000, "cheatoskar", "Bay", "uFJ", 16060));
+        put(&r("original").join("Autosaves").join("bob_RaceA1.Replay.gbx"), &legacy_replay_sample(0x2403_F000, "bob", "Alpine", "uRA1", 25600));
+        let install = |g: &str| match g {
+            "tmn-eswc" => Some(dir("eswc")),
+            "tm-sunrise" => Some(dir("sunrise")),
+            "tm-original" => Some(dir("original")),
+            _ => None,
+        };
+        let rep = build(Input { folders: folders(None, &install), copies: vec![], only: None, cache_dir: cache.path(), playtime: Default::default(), sessions: vec![], host_dir: None, now_ms: 1_800_000_000_000 });
+        let card = |f: &str| rep.games.iter().find(|g| g.family == f).unwrap();
+        assert_eq!((card("tmn-eswc").maps, card("tmn-eswc").runs), (2, 3));
+        assert_eq!((card("tm-sunrise").maps, card("tm-sunrise").runs), (1, 1));
+        assert_eq!((card("tm-original").maps, card("tm-original").runs), (1, 1));
+        assert_eq!(rep.foreign, 1, "the downloaded ghost is someone else's");
+        let a1 = rep.maps.iter().find(|m| m.uid == "uA1").unwrap();
+        assert_eq!((a1.best_ms, a1.name.as_str()), (Some(15230), "A-1"));
+        let fj = rep.maps.iter().find(|m| m.uid == "uFJ").unwrap();
+        assert_eq!((fj.env.as_deref(), fj.best_ms), (Some("Bay"), Some(16060)));
+        assert!(cache.path().join(format!("stats-headers-v{CACHE_VERSION}.json")).is_file());
+    }
+
+    /// Real legacy installs, read only (the cache goes to a temp folder): STATS_LEGACY_DIRS =
+    /// "tmn-eswc=<install>;tm-sunrise=<install>;tm-original=<install>", then
+    /// `cargo test --lib stats::tests::real_legacy_replays -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn real_legacy_replays() {
+        let Ok(list) = std::env::var("STATS_LEGACY_DIRS") else { return };
+        let dirs: BTreeMap<String, PathBuf> = list.split(';').filter_map(|p| p.split_once('=')).map(|(g, d)| (g.to_string(), PathBuf::from(d))).collect();
+        fn all_replays(d: &Path, out: &mut Vec<PathBuf>) {
+            for e in fsx::list(d) {
+                if e.is_dir {
+                    all_replays(&e.path, out);
+                } else if crate::maps::gbx_kind(&e.name) == Some(crate::maps::GbxKind::Replay) {
+                    out.push(e.path);
+                }
+            }
+        }
+        for (g, d) in &dirs {
+            for sub in ["Tracks", "Tracks/Replays"] {
+                let mut files = vec![];
+                all_replays(&d.join("GameData").join(sub), &mut files);
+                let heads: Vec<Head> = files.iter().filter_map(|f| fsx::read_bytes_prefix(f, HEAD_BYTES)).filter_map(|b| read_replay(&b)).collect();
+                let timed = heads.iter().filter(|h| h.uid.is_some() && h.time_ms.is_some()).count();
+                println!("{g} {sub}: {} replay files, {} headers read, {timed} with uid and time", files.len(), heads.len());
+            }
+        }
+        let cache = tempfile::tempdir().unwrap();
+        let install = |g: &str| dirs.get(g).cloned();
+        let rep = build(Input { folders: folders(None, &install), copies: vec![], only: None, cache_dir: cache.path(), playtime: Default::default(), sessions: vec![], host_dir: None, now_ms: 1_800_000_000_000 });
+        for c in &rep.games {
+            println!("Statistics card {}: {} maps, {} runs", c.family, c.maps, c.runs);
+        }
+        println!("files {}, duplicates {}, foreign {}", rep.files, rep.duplicates, rep.foreign);
     }
 
     // ---- cache behaviour

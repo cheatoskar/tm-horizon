@@ -15,6 +15,7 @@ import { horizonPluginName, isHorizonModule } from '@tm-hub/shared';
 import { HorizonClientIntro } from './HorizonClientIntro';
 import { HorizonLook, versionAtLeast } from './HorizonLook';
 import { moduleIconUrl, useModuleIconSet } from './moduleIcons';
+import { noteHorizonStatus } from '../data/horizonActive';
 import type { GameView, Profile } from '../data/types';
 
 const api = () => backend.horizon;
@@ -283,6 +284,8 @@ export function HorizonLegacyCard({ g }: { g: GameView }) {
     setError(null);
     h.status(g.id, dir).then(setSt).catch((e) => { setSt(null); setError(String(e)); });
   }, [g.id, dir, n]);
+  // The Home list of active mods shows what this card shows.
+  useEffect(() => { if (st) noteHorizonStatus(g.id, st); }, [g.id, st]);
 
   if (!isNative || !h) return null;
   const where: HhWhere = { game: g.id, dir };

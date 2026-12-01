@@ -8,9 +8,12 @@
 .stats-page .st-sec.panel { padding: 20px 22px; border-top: 1px solid rgba(var(--tint), 0.07); }
 .stats-page .st-two { border-top: 0; gap: 18px; }
 .stats-page .st-two > .st-sec.panel { border-top: 1px solid rgba(var(--tint), 0.07); }
-.stats-page .st-head { align-items: center; flex-wrap: nowrap; min-height: var(--bar-h); margin-bottom: 14px; }
+/* The title keeps its line; meta and buttons move under it when the card is narrow (a title broke after
+   every word in a half-width card, 2026-12-01). */
+.stats-page .st-head { align-items: center; flex-wrap: wrap; row-gap: 6px; min-height: var(--bar-h); margin-bottom: 14px; }
 .stats-page .st-head-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.stats-page .st-head h2 { margin: 0; }
+.stats-page .st-head h2 { margin: 0; flex: 0 0 auto; white-space: nowrap; }
+.stats-page .st-head .hd-meta { min-width: 0; }
 .stats-page .st-head .row-btns { flex-wrap: nowrap; align-items: center; flex: none; }
 .stats-page .st-head .row-btns > * { margin: 0; align-self: center; }
 .stats-page .st-head .st-legend { height: var(--bar-h); }

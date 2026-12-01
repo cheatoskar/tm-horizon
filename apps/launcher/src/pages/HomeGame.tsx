@@ -17,6 +17,8 @@ import { TmloaderSetupCard } from '../ui/TmloaderSetup';
 import { onTmfChange, refreshTmfServers, tmfState } from '../data/tmfServers';
 import { GameChip } from '../ui/common';
 import { JoinGuideButton, needsJoinGuide } from '../ui/JoinGuide';
+import { ensureHorizonActive, HORIZON_LEGACY_GAMES, horizonActiveOf, horizonActiveVersion, onHorizonActive, pickHorizonDir } from '../data/horizonActive';
+import { moduleIconUrl, useModuleIconSet } from '../ui/moduleIcons';
 
 /** Launcher game id -> hub data game id (events, servers). */
 export function hubGame(id: string): GameId | null {
@@ -24,10 +26,28 @@ export function hubGame(id: string): GameId | null {
   return (map[id] ?? (/^(tmnf|tmuf|tm2020|tm2-canyon|tm2-stadium|tm2-valley|tm2-lagoon|sm-storm)$/.test(id) ? id : null)) as GameId | null;
 }
 
+/** ESWC, Sunrise, Original: Horizon Client sits in the game folder (no TMLoader profile), so its entry comes from the
+ * Horizon status of that folder, loaded once per game without blocking the panel. */
+function useLegacyHorizon(g: GameView) {
+  useSyncExternalStore(onHorizonActive, horizonActiveVersion);
+  const legacy = HORIZON_LEGACY_GAMES.includes(g.id) && g.installed;
+  useEffect(() => {
+    const h = backend.horizon;
+    if (!legacy || !h) return;
+    ensureHorizonActive(g.id, async () => {
+      const dir = pickHorizonDir(await h.targets(g.id), backend.info?.().settings.selectedInstall?.[g.id]);
+      return dir ? h.status(g.id, dir) : null;
+    });
+  }, [g.id, legacy]);
+  return legacy ? horizonActiveOf(g.id) : null;
+}
+
 /** The selected game's start panel: profile, what is switched on, warnings, Play. */
 export const GameStartPanel = forwardRef<HTMLElement, { g: GameView; highlight?: boolean }>(function GameStartPanel({ g, highlight }, ref) {
   const hub = useHubState();
   const t = useT();
+  const hz = useLegacyHorizon(g);
+  const iconSet = useModuleIconSet();
   const prof = hub.profileFor(g.id);
   const mods = (prof?.mods ?? []).map((pm) => hub.mods.find((m) => m.id === pm.id) ?? { id: pm.id, name: pm.id, icon: null });
   const updates = (prof?.mods ?? []).map((pm) => hub.mods.find((m) => m.id === pm.id)).filter((m) => m?.updateAvailable);
@@ -37,12 +57,19 @@ export const GameStartPanel = forwardRef<HTMLElement, { g: GameView; highlight?:
   if (updates.length) warnings.push(t('homeGame.updates', { mods: updates.map((m) => m!.name).join(', ') }));
   return (
     <section className={'panel game-start' + (highlight ? ' highlight' : '')} ref={ref}>
-      <SectionHead hd title={t('home.activeMods')} sub={g.modSystem !== 'None' && mods.length > 0 ? tp('common.mods', mods.length) : undefined} />
+      <SectionHead hd title={t('home.activeMods')} sub={g.modSystem !== 'None' && mods.length + (hz ? 1 : 0) > 0 ? tp('common.mods', mods.length + (hz ? 1 : 0)) : undefined} />
       {g.modSystem !== 'None' && (
         <div className="gs-mods">
+          {hz && (
+            <span className="gs-mod" key="horizon-client" title={`${t('hh.title')} ${hz.version}`}><img className="mod-icon" src="app-icon.png" alt="" width={22} height={22} style={{ width: 22, height: 22 }} /><span className="ellip">{t('hh.title')}</span></span>
+          )}
+          {hz?.plugins.map((p) => {
+            const own = moduleIconUrl(p.id, iconSet);
+            return <span className="gs-mod" key={'hz:' + p.id} title={p.name}>{own ? <img className="mod-icon" src={own} alt="" width={22} height={22} style={{ width: 22, height: 22 }} /> : <span className="mod-icon ph" style={{ width: 22, height: 22 }}>{p.name.slice(0, 2)}</span>}<span className="ellip">{p.name}</span></span>;
+          })}
           {mods.length ? mods.map((m) => (
             <span className="gs-mod" key={m.id} title={m.name}><ModIcon mod={m} size={22} /><span className="ellip">{m.name}</span></span>
-          )) : <span className="dim small">{t('homeGame.noMods')}</span>}
+          )) : !hz && <span className="dim small">{t('homeGame.noMods')}</span>}
         </div>
       )}
       {warnings.map((w) => <p key={w} className="small warn gs-warn"><AlertTriangle size={13} /> {w}</p>)}

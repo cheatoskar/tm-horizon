@@ -244,7 +244,7 @@ fn thumbnail(raw: &[u8], info: &mut GbxInfo) {
     }
 }
 
-/// Who drove a replay (header chunk 0x03093000 of a Forever .Replay.Gbx).
+/// Who drove a replay (header chunk 0x03093000, or 0x2403F000 in the older games, of a .Replay.Gbx).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ReplayHead {
     pub uid: Option<String>,
@@ -258,61 +258,22 @@ pub struct ReplayHead {
     pub author: Option<String>,
 }
 
-/// Class id of a replay in the file header: 0x03093000, or the old id 0x2407E000 that most TMNF/TMUF
-/// replays carry (their header chunks still use 0x03093000/0x03093001).
+/// Class id of a replay in the file header: 0x03093000, or one of the old ids 0x2407E000 / 0x2403F000.
+/// Most TMNF/TMUF replays carry 0x2407E000 (their header chunks still use 0x03093000/0x03093001);
+/// Nations ESWC, Sunrise and Original write 0x2407E000 or 0x2403F000 with header chunks 0x2403F000/0x2403F001.
 fn is_replay_class(id: u32) -> bool {
-    id == 0x0309_3000 || id == 0x2407_E000
+    matches!(id, 0x0309_3000 | 0x2407_E000 | 0x2403_F000)
 }
 
-/// Reads the driver of a Forever replay: chunk 0x03093000 = version, map ident (lookback strings:
-/// uid, environment, author), time, nickname and (from version 1) login. None when the file is no
-/// replay or the chunk is damaged.
-pub fn replay_head(data: &[u8]) -> Option<ReplayHead> {
-    let mut c = Cur::new(data);
-    if c.take(3)? != b"GBX" {
-        return None;
-    }
-    let version = c.u16()?;
-    if !(3..=6).contains(&version) || c.u8()? != b'B' {
-        return None;
-    }
-    c.take(if version >= 4 { 3 } else { 2 })?;
-    if !is_replay_class(c.u32()?) {
-        return None;
-    }
-    if c.u32()? == 0 {
-        return None;
-    }
-    let count = c.u32()?;
-    if count > MAX_CHUNKS {
-        return None;
-    }
-    let mut table = Vec::with_capacity(count as usize);
-    for _ in 0..count {
-        table.push((c.u32()?, (c.u32()? & 0x7FFF_FFFF) as usize));
-    }
-    for (id, size) in table {
-        let raw = c.take(size)?;
-        if id & 0x00FF_FFFF != 0x093000 {
-            continue;
-        }
-        let mut c = Cur::new(raw);
-        let v = c.u32()?;
-        let mut lb = Lookback { started: false, seen: Vec::new() };
-        let uid = lb.read(&mut c)?;
-        let environment = lb.read(&mut c)?;
-        let author = lb.read(&mut c)?;
-        let time = c.u32().filter(|t| *t != 0xFFFF_FFFF);
-        let nickname = c.string(256);
-        let login = if v >= 1 { c.string(256) } else { None };
-        return Some(ReplayHead { uid, environment, time_ms: time, nickname, login, author });
-    }
-    None
+/// Header chunk `n` (0 = driver, 1 = XML) of a replay under either id: 0x03093000+n (Forever and newer)
+/// or 0x2403F000+n (the old CGameCtnReplayRecord id of ESWC, Sunrise, Original and their replays in TMUF).
+fn is_replay_chunk(id: u32, n: u32) -> bool {
+    id == 0x0309_3000 + n || id == 0x2403_F000 + n
 }
 
-/// The XML header chunk of a replay (0x03093001: `<header type="replay" ...><map|challenge uid=".." name=".."/>
-/// <times best=".." respawns=".." .../></header>`), None when the file has none.
-pub fn replay_xml(data: &[u8]) -> Option<String> {
+/// The data of replay header chunk `n` (see `is_replay_chunk`); None when the file is no replay, has no
+/// such chunk or is cut off before it.
+fn replay_chunk(data: &[u8], n: u32) -> Option<&[u8]> {
     let mut c = Cur::new(data);
     if c.take(3)? != b"GBX" {
         return None;
@@ -335,11 +296,34 @@ pub fn replay_xml(data: &[u8]) -> Option<String> {
     }
     for (id, size) in table {
         let raw = c.take(size)?;
-        if id & 0x00FF_FFFF == 0x093001 {
-            return Cur::new(raw).string(MAX_XML);
+        if is_replay_chunk(id, n) {
+            return Some(raw);
         }
     }
     None
+}
+
+/// Reads the driver of a replay from header chunk 0x03093000 (0x2403F000 in the older games): u32
+/// version, map ident (lookback strings: uid, environment, author), time, nickname and, from version 6,
+/// the login. ESWC, Sunrise and Original write version 4 (nickname only), TMNF/TMUF version 7. None when
+/// the file is no replay or the chunk is damaged.
+pub fn replay_head(data: &[u8]) -> Option<ReplayHead> {
+    let mut c = Cur::new(replay_chunk(data, 0)?);
+    let v = c.u32()?;
+    let mut lb = Lookback { started: false, seen: Vec::new() };
+    let uid = lb.read(&mut c)?;
+    let environment = lb.read(&mut c)?;
+    let author = lb.read(&mut c)?;
+    let time = c.u32().filter(|t| *t != 0xFFFF_FFFF);
+    let nickname = c.string(256);
+    let login = if v >= 6 { c.string(256) } else { None };
+    Some(ReplayHead { uid, environment, time_ms: time, nickname, login, author })
+}
+
+/// The XML header chunk of a replay (0x03093001 or 0x2403F001: `<header type="replay" ...><map|challenge
+/// uid=".." name=".."/><times best=".." respawns=".." .../></header>`), None when the file has none.
+pub fn replay_xml(data: &[u8]) -> Option<String> {
+    Cur::new(replay_chunk(data, 1)?).string(MAX_XML)
 }
 
 /// Attribute of the first `<tag ...>` element of a header XML.
@@ -463,6 +447,70 @@ pub(crate) mod tests {
         }
         d.extend([0u8; 16]);
         d
+    }
+
+    /// A replay header as Nations ESWC, Sunrise and Original write it: class id `class` (0x2403F000 or
+    /// 0x2407E000), header chunks 0x2403F000 (version 4: no login after the nickname) and 0x2403F001
+    /// (XML "TMr.4"). Layout taken from real files of the three games, values made up.
+    pub fn legacy_replay_sample(class: u32, nick: &str, env: &str, uid: &str, time: u32) -> Vec<u8> {
+        let mut c0 = 4u32.to_le_bytes().to_vec();
+        c0.extend(3u32.to_le_bytes());
+        lb_new(&mut c0, 0x8000_0000, uid);
+        lb_new(&mut c0, 0x4000_0000, env);
+        lb_new(&mut c0, 0x4000_0000, "Nadeo");
+        c0.extend(time.to_le_bytes());
+        c0.extend((nick.len() as u32).to_le_bytes());
+        c0.extend(nick.as_bytes());
+        let xml = format!(r#"<header type="replay" version="TMr.4" exever="0.1.7.9"><challenge uid="{uid}"/><times best="{time}" respawns="0" stuntscore="0" validable="0"/></header>"#);
+        let mut c1 = (xml.len() as u32).to_le_bytes().to_vec();
+        c1.extend(xml.as_bytes());
+        let chunks: [(u32, Vec<u8>); 2] = [(0x2403F000, c0), (0x2403F001, c1)];
+        let mut d = b"GBX".to_vec();
+        d.extend(6u16.to_le_bytes());
+        d.extend(b"BUCR");
+        d.extend(class.to_le_bytes());
+        let user = 4 + chunks.len() * 8 + chunks.iter().map(|c| c.1.len()).sum::<usize>();
+        d.extend((user as u32).to_le_bytes());
+        d.extend((chunks.len() as u32).to_le_bytes());
+        for (id, b) in &chunks {
+            d.extend(id.to_le_bytes());
+            d.extend((b.len() as u32).to_le_bytes());
+        }
+        for (_, b) in &chunks {
+            d.extend(b);
+        }
+        d.extend([0u8; 16]);
+        d
+    }
+
+    /// ESWC/Sunrise/Original replays use the old chunk ids 0x2403F000/0x2403F001 (and partly the old class
+    /// id 0x2403F000); before 0.5.6 they were read as empty, so those games showed no runs.
+    #[test]
+    fn legacy_replays_of_eswc_sunrise_original() {
+        for class in [0x2403_F000u32, 0x2407_E000] {
+            let d = legacy_replay_sample(class, "cheatoskar", "Stadium", "htIXTD_pWDHKBRlq53xNd_KnEsf", 4400);
+            let h = replay_head(&d).unwrap();
+            assert_eq!(h.uid.as_deref(), Some("htIXTD_pWDHKBRlq53xNd_KnEsf"));
+            assert_eq!(h.environment.as_deref(), Some("Stadium"));
+            assert_eq!(h.author.as_deref(), Some("Nadeo"));
+            assert_eq!(h.time_ms, Some(4400));
+            assert_eq!(h.nickname.as_deref(), Some("cheatoskar"));
+            assert_eq!(h.login, None, "version 4 has no login");
+            let x = replay_xml(&d).unwrap();
+            assert_eq!(xml_attr(&x, "times", "best").as_deref(), Some("4400"));
+            for n in 0..d.len() {
+                let _ = replay_head(&d[..n]);
+                let _ = replay_xml(&d[..n]);
+            }
+        }
+        // Sunrise (Bay) and Original (Alpine) environments come through as well.
+        let h = replay_head(&legacy_replay_sample(0x2403_F000, "Toto", "Alpine", "pfG3yOqWJaTihqfo7OOE4Pf9iBf", 25600)).unwrap();
+        assert_eq!((h.environment.as_deref(), h.time_ms, h.nickname.as_deref()), (Some("Alpine"), Some(25600), Some("Toto")));
+        // A map's chunk ids under a replay class id are still no replay.
+        let mut d = legacy_replay_sample(0x2403_F000, "a", "Bay", "u", 1);
+        let first = 21;
+        d[first..first + 4].copy_from_slice(&0x2403_F002u32.to_le_bytes());
+        assert!(replay_head(&d).is_none());
     }
 
     #[test]
