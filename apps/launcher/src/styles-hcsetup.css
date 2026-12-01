@@ -1,0 +1,72 @@
+/* Horizon Client first setup (menu look): theme cards with a drawn preview, menu / background / blur choices. */
+.hh-row > span:not([class]) { display: inline-flex; align-items: center; gap: 8px; }
+.hh-row > span:not([class]):empty { display: none; }
+
+.hcs { display: flex; flex-direction: column; gap: 14px; padding-bottom: 10px; min-width: min(640px, calc(100vw - 80px)); }
+.hcs-lead { margin: 0; }
+.hcs-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.hcs-card { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 8px 8px 10px; border-radius: 12px; text-align: left; background: rgba(var(--tint), 0.04); border: 1px solid var(--line); transition: border-color 0.15s, background 0.15s; }
+.hcs-card:hover { background: rgba(var(--tint), 0.08); }
+.hcs-card.on { border-color: var(--acc, #ff9a3c); background: rgba(var(--tint), 0.09); box-shadow: 0 0 0 1px var(--acc, #ff9a3c) inset; }
+.hcs-name { font-weight: 700; margin-top: 6px; padding: 0 2px; }
+.hcs-card > .dim { padding: 0 2px; }
+
+.hcs-opts { display: flex; flex-direction: column; gap: 10px; }
+.hcs-opt { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.hcs-opt > span { font-weight: 650; }
+
+/* The drawing: a fake game scene, the dim over it, the menu on top. */
+.hcs-pv { position: relative; width: 100%; aspect-ratio: 16 / 10; border-radius: 8px; overflow: hidden; background: #1d2a3a; isolation: isolate; }
+.hcs-scene { position: absolute; inset: 0; background: linear-gradient(180deg, #5d8fc4 0%, #9cc3e6 46%, #3f4a3a 46%, #2b3a2c 100%); }
+.hcs-scene i { position: absolute; bottom: 0; left: 50%; width: 38%; height: 54%; transform: translateX(-50%) perspective(60px) rotateX(38deg); transform-origin: bottom; background: #4a4f58; }
+.hcs-scene i + i { left: 18%; width: 16%; height: 22%; bottom: 46%; background: #d8523f; transform: none; border-radius: 3px; }
+.hcs-scene i + i + i { left: 78%; width: 12%; height: 30%; bottom: 46%; background: #e8c34a; transform: none; border-radius: 3px; }
+.hcs-dim { position: absolute; inset: 0; background: #000; }
+.hcs-pv.bg0 .hcs-dim { opacity: 0.22; }
+.hcs-pv.bg1 .hcs-dim { opacity: 0.45; }
+.hcs-pv.bg2 .hcs-dim { opacity: 0.68; }
+.hcs-pv.blur .hcs-scene { filter: blur(2.5px); transform: scale(1.06); }
+
+.hcs-menu { position: absolute; display: flex; flex-direction: column; overflow: hidden; border: 1px solid transparent; }
+.hcs-pv.full .hcs-menu { inset: 5%; }
+.hcs-pv.win .hcs-menu { inset: 18% 20%; }
+.hcs-top { display: flex; gap: 4px; align-items: center; padding: 0 5px; height: 15%; flex: none; }
+.hcs-top b { height: 28%; width: 14%; border-radius: 2px; }
+.hcs-body { flex: 1; display: flex; min-height: 0; }
+.hcs-side { width: 24%; display: flex; flex-direction: column; gap: 4px; padding: 5px; }
+.hcs-side b { height: 7%; min-height: 3px; border-radius: 2px; }
+.hcs-main { flex: 1; display: flex; flex-direction: column; gap: 5px; padding: 6px; }
+.hcs-main b { height: 10%; min-height: 3px; border-radius: 2px; }
+.hcs-main b:nth-child(2) { width: 70%; }
+.hcs-main b:nth-child(3) { width: 85%; }
+.hcs-main b:nth-child(4) { width: 55%; }
+
+/* Stadium: dark glass, green accent */
+.hcs-pv.t0 .hcs-menu { background: rgba(14, 18, 28, 0.82); border-color: rgba(255, 255, 255, 0.16); border-radius: 6px; backdrop-filter: blur(3px); }
+.hcs-pv.t0 .hcs-top b { background: rgba(255, 255, 255, 0.28); }
+.hcs-pv.t0 .hcs-top b:first-child { background: #1fd6a4; }
+.hcs-pv.t0 .hcs-side b { background: rgba(255, 255, 255, 0.16); }
+.hcs-pv.t0 .hcs-side b.on { background: #1fd6a4; }
+.hcs-pv.t0 .hcs-main b { background: rgba(255, 255, 255, 0.2); }
+
+/* Exchange: light site look, blue header */
+.hcs-pv.t1 .hcs-menu { background: #eef2f7; border-color: #c9d3e0; border-radius: 3px; }
+.hcs-pv.t1 .hcs-top { background: #2c6fbb; }
+.hcs-pv.t1 .hcs-top b { background: rgba(255, 255, 255, 0.75); }
+.hcs-pv.t1 .hcs-side { background: #e1e8f1; }
+.hcs-pv.t1 .hcs-side b { background: #b4c2d6; }
+.hcs-pv.t1 .hcs-side b.on { background: #2c6fbb; }
+.hcs-pv.t1 .hcs-main b { background: #c3cedd; }
+
+/* Classic: the old dark menu with orange */
+.hcs-pv.t2 .hcs-menu { background: #16120e; border-color: #e8832a; border-radius: 2px; }
+.hcs-pv.t2 .hcs-top { background: #3a2411; }
+.hcs-pv.t2 .hcs-top b { background: #e8832a; }
+.hcs-pv.t2 .hcs-side b { background: #4a3522; }
+.hcs-pv.t2 .hcs-side b.on { background: #e8832a; }
+.hcs-pv.t2 .hcs-main b { background: #5a4630; }
+
+@media (max-width: 720px) {
+  .hcs-cards { grid-template-columns: 1fr; }
+  .hcs-opt { flex-wrap: wrap; }
+}

@@ -116,6 +116,12 @@ export function createNativeBackend(bundledIndex: ModIndex): HubBackend {
     async openMap(gameId, profileName, path) {
       try { return res(await invoke('open_map', { gameId, profile: profileName, path })); } catch (e) { return err(e); }
     },
+    async raceRecordInfo(gameId, path) {
+      try { return await invoke('race_record_info', { gameId, path }); } catch { return null; }
+    },
+    async raceRecord(gameId, profileName, path) {
+      try { return res(await invoke('race_record', { gameId, profile: profileName, path })); } catch (e) { return err(e); }
+    },
     launchPreview: (gameId, profileName, instanceId) => invoke<string | null>('launch_preview', { gameId, profile: profileName, instance: instanceId ?? null }),
     instances: {
       list: () => invoke<Instance[]>('instance_list'),
@@ -204,6 +210,8 @@ export function createNativeBackend(bundledIndex: ModIndex): HubBackend {
         async tmlRemove() { const r = await act('horizon_tml_remove', {}); setSnap(await invoke<Snapshot>('tml_snapshot')); return r; },
         async tmlSetProfile(profile, on) { const r = await act('horizon_tml_set_profile', { profile, on }); setSnap(await invoke<Snapshot>('tml_snapshot')); return r; },
         catalog: () => invoke('horizon_catalog'),
+        lookGet: (x) => invoke('horizon_look_get', w(x)),
+        lookSet: (x, look) => act('horizon_look_set', { ...w(x), look }),
       };
     })(),
     modUpdates: {
@@ -237,6 +245,7 @@ export function createNativeBackend(bundledIndex: ModIndex): HubBackend {
     gallery: (repoUrl) => invoke<string[]>('mod_gallery', { repoUrl }),
     readme: (repoUrl) => invoke<string>('mod_readme', { repoUrl }),
     releases: (repoUrl) => invoke('mod_releases', { repoUrl }),
+    newsReleases: (repoUrls) => invoke('news_releases', { repoUrls }),
     openplanet: {
       catalog: (force) => invoke('op_catalog', { force: !!force }),
       installed: (game) => invoke('op_installed', { game }),

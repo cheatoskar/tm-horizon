@@ -71,6 +71,21 @@ pub fn site_host(code: &str) -> Option<&'static str> {
     })
 }
 
+/// The other Forever exchange. TMUF plays tracks of both (TMNF-X: Nations/Stadium, TMUF-X: United), and
+/// TMLoader's TmForever.exe is the same exe for both games, so the client reports "tmnf" in TMUF too.
+pub fn other_forever(host: &str) -> Option<&'static str> {
+    match host {
+        "tmnf.exchange" => Some("tmuf.exchange"),
+        "tmuf.exchange" => Some("tmnf.exchange"),
+        _ => None,
+    }
+}
+
+/// TMX's answer when the replay's track is not on that exchange.
+pub fn track_not_on_site(detail: &str) -> bool {
+    detail.to_ascii_lowercase().contains("could not find a track")
+}
+
 pub fn game_of_site(host: &str) -> Option<&'static str> {
     GAMES.iter().copied().find(|g| site_of_game(g) == Some(host))
 }
@@ -1058,6 +1073,27 @@ pub fn status_of(i: &Inner, now: u64) -> Status {
     }
 }
 
+/// Uploads on `host`; when TMX answers that the track is not there and `host` is a Forever exchange, once more on the
+/// other one (2026-11-26: a TMUF-X track driven in TMUF went to TMNF-X, "Could not find a track"). Every other
+/// answer, refusals included (Competition Patch rules, slower than the record), stays as it is.
+/// Returns the exchange that answered last and its outcome.
+pub fn upload_on_track_site(up: &dyn Uploader, host: String, name: &str, bytes: &[u8]) -> (String, Outcome) {
+    let out = match up.upload(&host, name, bytes) {
+        Ok(raw) => classify(&host, &raw),
+        Err(e) => Outcome::Retry(e),
+    };
+    let Outcome::Refused(d) = &out else { return (host, out) };
+    let Some(alt) = other_forever(&host).filter(|_| track_not_on_site(d)) else { return (host, out) };
+    let alt_out = match up.upload(alt, name, bytes) {
+        Ok(raw) => classify(alt, &raw),
+        Err(e) => Outcome::Retry(e),
+    };
+    match &alt_out {
+        Outcome::Refused(d2) if track_not_on_site(d2) => (host, out),
+        _ => (alt.to_string(), alt_out),
+    }
+}
+
 /// Mod job that needs a /v1/result now: (port, id, ok, detail).
 pub type Tell = (u16, String, bool, String);
 
@@ -1071,12 +1107,13 @@ pub fn step(svc: &Service, up: &dyn Uploader) -> (bool, Option<Tell>) {
         j.state = "uploading".into();
         (j.id, j.site.clone(), j.file_name.clone(), j.bytes.clone())
     };
-    let out = match up.upload(&host, &name, &bytes) {
-        Ok(raw) => classify(&host, &raw),
-        Err(e) => Outcome::Retry(e),
-    };
+    let (host, out) = upload_on_track_site(up, host, &name, &bytes);
     let now = now_ms();
     let mut i = svc.inner.lock().unwrap();
+    // the job goes on (history, sign-in wait, retries) on the exchange the track is on
+    if let Some(j) = i.queue.jobs.iter_mut().find(|j| j.id == id) {
+        j.site = host.clone();
+    }
     if out == Outcome::SignIn {
         i.signin.insert(host.clone());
     } else if i.signin.remove(&host) {
@@ -1820,6 +1857,56 @@ mod tests {
         assert_eq!(game_of_site("original.tm-exchange.com"), Some("tm-original"));
         assert_eq!(site_of_game("tm2020"), None, "only the classic exchanges");
         assert!(mod_game("tmuf") && !mod_game("tmn-eswc"));
+    }
+
+    /// Answers per exchange host, and the hosts asked in order.
+    struct SiteUploader {
+        has_track: Vec<&'static str>,
+        asked: Mutex<Vec<String>>,
+    }
+    impl Uploader for SiteUploader {
+        fn check(&self, _host: &str) -> Result<Raw, String> {
+            Ok(Raw { stage: "token".into(), status: Some(200), ..Default::default() })
+        }
+        fn upload(&self, host: &str, _name: &str, bytes: &[u8]) -> Result<Raw, String> {
+            self.asked.lock().unwrap().push(host.to_string());
+            if String::from_utf8_lossy(bytes).contains("NADEO") {
+                return Ok(Raw { stage: "upload".into(), status: Some(400), detail: Some("Replays on Nadeo, Star and Classic tracks are required to be driven online with Competition Patch 2.0.".into()), ..Default::default() });
+            }
+            if self.has_track.contains(&host) {
+                return Ok(Raw { stage: "upload".into(), status: Some(200), ok: true, track_id: Some(5958), track_name: Some("001_La_Terre".into()), ..Default::default() });
+            }
+            Ok(Raw { stage: "upload".into(), status: Some(400), detail: Some("Could not find a track to upload this replay to.".into()), ..Default::default() })
+        }
+    }
+
+    #[test]
+    fn forever_upload_goes_to_the_exchange_of_the_track() {
+        // TMUF via TMLoader reports "tmnf": a TMUF-X track is found on the second try
+        let up = SiteUploader { has_track: vec!["tmuf.exchange"], asked: Mutex::new(vec![]) };
+        let (host, out) = upload_on_track_site(&up, "tmnf.exchange".into(), "r.Replay.Gbx", b"x");
+        assert_eq!(host, "tmuf.exchange");
+        assert_eq!(out, Outcome::Done { link: Some("https://tmuf.exchange/trackshow/5958".into()), track: Some("001_La_Terre".into()) });
+        assert_eq!(*up.asked.lock().unwrap(), vec!["tmnf.exchange", "tmuf.exchange"]);
+        // the other way round too (a Nations track driven in TMUF)
+        let up = SiteUploader { has_track: vec!["tmnf.exchange"], asked: Mutex::new(vec![]) };
+        assert_eq!(upload_on_track_site(&up, "tmuf.exchange".into(), "r", b"x").0, "tmnf.exchange");
+        // on neither: the first answer stays, one try each
+        let up = SiteUploader { has_track: vec![], asked: Mutex::new(vec![]) };
+        let (host, out) = upload_on_track_site(&up, "tmnf.exchange".into(), "r", b"x");
+        assert_eq!(host, "tmnf.exchange");
+        assert!(matches!(out, Outcome::Refused(d) if track_not_on_site(&d)));
+        assert_eq!(up.asked.lock().unwrap().len(), 2);
+        // TMX's Competition Patch rule is final: no second exchange
+        let up = SiteUploader { has_track: vec!["tmuf.exchange"], asked: Mutex::new(vec![]) };
+        let (_, out) = upload_on_track_site(&up, "tmnf.exchange".into(), "r", b"NADEO");
+        assert!(matches!(out, Outcome::Refused(d) if d.contains("Competition Patch")));
+        assert_eq!(up.asked.lock().unwrap().len(), 1);
+        // the old exchanges have no partner
+        let up = SiteUploader { has_track: vec!["tmuf.exchange"], asked: Mutex::new(vec![]) };
+        let (host, _) = upload_on_track_site(&up, "original.tm-exchange.com".into(), "r", b"x");
+        assert_eq!(host, "original.tm-exchange.com");
+        assert_eq!(up.asked.lock().unwrap().len(), 1);
     }
 
     #[test]

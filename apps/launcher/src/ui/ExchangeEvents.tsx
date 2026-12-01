@@ -7,7 +7,7 @@ import { backend, type ExchangePost } from '../data/backend';
 import { loadExchangePosts } from '../data/news';
 import { useT, fmtDate } from '../i18n';
 import { BBCode } from './BBCode';
-import { useCachedImage } from './common';
+import { GameChip, useCachedImage } from './common';
 import { TITLES } from '../data/catalog';
 
 const RECENT_MS = 45 * 24 * 3600_000;
@@ -45,7 +45,7 @@ function seriesKey(title: string): string {
 
 const SITE: Record<string, string> = { tmnf: 'TMNF-X', tmuf: 'TMUF-X', 'tm2-stadium': 'MX', tm2020: 'TMX' };
 
-export function ExchangeEventCard({ p, compact = false }: { p: ExchangePost; compact?: boolean }) {
+export function ExchangeEventCard({ p, compact = false, chip = false }: { p: ExchangePost; compact?: boolean; chip?: boolean }) {
   const t = useT();
   const banner = useCachedImage(p.image);
   const day = (iso: string) => fmtDate(iso.length === 10 ? iso + 'T12:00:00' : iso);
@@ -61,7 +61,7 @@ export function ExchangeEventCard({ p, compact = false }: { p: ExchangePost; com
           </div>)}
       <div className="xev-body">
         <div className="xev-meta small">
-          <span className="pill tiny">{SITE[p.game] ?? p.host}</span>
+          {chip ? <GameChip id={p.game} /> : <span className="pill tiny">{SITE[p.game] ?? p.host}</span>}
           <CalendarDays size={12} />
           {p.eventDate ? <b>{day(p.eventDate)}</b> : <span className="dim">{t('xev.posted', { date: day(p.date) })}</span>}
           {p.author && <span className="dim">· {p.author}</span>}

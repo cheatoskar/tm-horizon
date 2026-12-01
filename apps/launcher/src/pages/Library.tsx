@@ -1,4 +1,5 @@
-import { FolderPlus, HardDrive, Loader2, Play, RefreshCw, ShieldAlert } from 'lucide-react';
+import { useState } from 'react';
+import { ChevronDown, FolderPlus, HardDrive, Loader2, Play, RefreshCw, ShieldAlert } from 'lucide-react';
 import { sourceText } from '../ui/GameMods';
 import { go, useHubState } from '../state';
 import { GameArt, PlayButton } from '../ui/common';
@@ -43,6 +44,7 @@ export function Library() {
   const played = usePlaytime();
   const fmt = useFormatTime();
   const ds = hub.driveScan;
+  const [openMissing, setOpenMissing] = useState(() => inst.length === 0);
   return (
     <div className="page wide">
       <div className="page-head">
@@ -77,10 +79,20 @@ export function Library() {
       <div className="lib-grid">
         {inst.map((g) => <Card key={g.id} g={g} secs={gameSeconds(played, g.id)} fmt={fmt} />)}
       </div>
-      <h3 className="lib-sub">{t('common.notInstalled')}</h3>
-      <div className="lib-grid">
-        {missing.map((g) => <Card key={g.id} g={g} secs={0} fmt={fmt} />)}
-      </div>
+      {missing.length > 0 && (
+        <>
+          <button className="lib-fold" aria-expanded={openMissing} onClick={() => setOpenMissing(!openMissing)}>
+            <ChevronDown size={16} className={openMissing ? 'open' : ''} />
+            <span>{t('common.notInstalled')}</span>
+            <span className="lib-fold-n">{missing.length}</span>
+          </button>
+          {openMissing && (
+            <div className="lib-grid">
+              {missing.map((g) => <Card key={g.id} g={g} secs={0} fmt={fmt} />)}
+            </div>
+          )}
+        </>
+      )}
       {eswc.unsupported && (
         <div className="notice">
           <ShieldAlert size={18} />

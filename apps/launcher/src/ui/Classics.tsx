@@ -12,6 +12,8 @@ import { tp, useT } from '../i18n';
 import { go, tmlName, useHubState } from '../state';
 import type { GameView } from '../data/types';
 import { coversOnline, GetButton, SectionHead, Toggle, useCachedImage } from './common';
+import { Modal } from './Modal';
+import { GpRow } from './GpRows';
 import { igdbCoverUrl } from '@tm-hub/shared/covers';
 import '../styles-classics.css';
 
@@ -330,13 +332,11 @@ export function HighlandsSwitch({ g }: { g: GameView }) {
     setBusy(false);
   };
   return (
-    <section className="panel hl-switch">
-      <div className="tool-card sg-row">
-        <Mountain size={18} />
-        <div className="grow"><b>TrackMania Highlands</b><div className="dim small">{st.enabled ? t('highlands.onText') : t('highlands.offText')}</div></div>
-        <button className="linkish small" onClick={() => backend.openExternal('https://www.moddb.com/mods/trackmania-highlands')}><ExternalLink size={13} /> ModDB</button>
+    <section className="panel gp-extra hl-switch">
+      <GpRow icon={<Mountain size={18} />} label="TrackMania Highlands" tip={st.enabled ? t('highlands.onText') : t('highlands.offText')}>
+        <button className="btn ghost icon" title="ModDB" aria-label="ModDB" onClick={() => backend.openExternal('https://www.moddb.com/mods/trackmania-highlands')}><ExternalLink size={16} /></button>
         <Toggle on={st.enabled} label="TrackMania Highlands" onChange={() => { if (!busy) void flip(); }} />
-      </div>
+      </GpRow>
     </section>
   );
 }
@@ -376,16 +376,16 @@ export function SuggestionsCard({ g, steamFixDone }: { g: GameView; steamFixDone
     <section className="panel suggest-card">
       <SectionHead title={t('suggest.title')} />
       {visible.map((i) => (
-        <div key={i.id}>
-          <div className="tool-card sg-row">
-            {i.icon}
-            <div className="grow"><b>{t('suggest.' + i.id)}{i.id === 'horizon' && <span className="pill tiny sg-pill">{t('suggest.recommended')}</span>}</b><div className="dim small">{t('suggest.' + i.id + 'Text')}</div></div>
-            <button className="btn ghost sm" onClick={() => (i.anchor ? scrollTo(i.anchor) : setOpen(open === i.id ? null : i.id))}>{t('suggest.show')}</button>
-            <button className="bbtn sm" aria-label={t('suggest.hide')} title={t('suggest.hide')} onClick={() => dismiss(i.id)}><X size={14} /></button>
-          </div>
-          {open === 'highlands' && i.id === 'highlands' && <HighlandsFlow onClose={() => setOpen(null)} />}
-        </div>
+        <GpRow key={i.id} icon={i.icon} label={<>{t('suggest.' + i.id)}{i.id === 'horizon' && <span className="pill tiny sg-pill">{t('suggest.recommended')}</span>}</>} note={t('suggest.' + i.id + 'Text')}>
+          <button className="btn ghost sm" onClick={() => (i.anchor ? scrollTo(i.anchor) : setOpen(open === i.id ? null : i.id))}>{t('suggest.show')}</button>
+          <button className="btn ghost icon sg-x" aria-label={t('suggest.hide')} title={t('suggest.hide')} onClick={() => dismiss(i.id)}><X size={14} /></button>
+        </GpRow>
       ))}
+      {open === 'highlands' && (
+        <Modal title="TrackMania Highlands" onClose={() => setOpen(null)}>
+          <HighlandsFlow onClose={() => setOpen(null)} />
+        </Modal>
+      )}
     </section>
   );
 }

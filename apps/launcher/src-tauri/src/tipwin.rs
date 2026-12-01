@@ -7,6 +7,11 @@
 use tauri::{AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
 
 pub const LABEL: &str = "tip";
+
+/// One show/hide at a time: the commands are async, and two first hovers at once each found no tip
+/// window and built one; the second got no label of its own and was never hidden again (labels stuck
+/// on the desktop, my test of 2026-11-30).
+static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 const HEIGHT: f64 = 30.0;
 
 /// Window styles: tool window (no taskbar entry), no activation, transparent to the mouse.
@@ -27,6 +32,7 @@ fn no_activate(_: &tauri::WebviewWindow) {}
 /// Shows `label` with its left edge at `x` and its vertical centre at `y` (logical pixels in the main
 /// window's content area), `w` logical pixels wide.
 pub fn show(app: &AppHandle, label: &str, x: f64, y: f64, w: f64, dark: bool) -> Result<(), String> {
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let main = app.get_webview_window("main").ok_or("no main window")?;
     let sf = main.scale_factor().map_err(|e| e.to_string())?;
     let inner = main.inner_position().map_err(|e| e.to_string())?;
@@ -63,6 +69,7 @@ pub fn show(app: &AppHandle, label: &str, x: f64, y: f64, w: f64, dark: bool) ->
 }
 
 pub fn hide(app: &AppHandle) {
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(w) = app.get_webview_window(LABEL) {
         let _ = w.hide();
     }

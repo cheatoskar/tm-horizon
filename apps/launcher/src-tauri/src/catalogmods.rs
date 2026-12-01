@@ -111,6 +111,8 @@ pub struct Plan {
     pub requires: Vec<String>,
     pub warnings: Vec<String>,
     pub backup_root: String,
+    /// The folder needs admin rights (a game under Program Files): Windows asks once when installing.
+    pub admin: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -381,12 +383,7 @@ pub fn prepare_in(spec: &InstallSpec, entry_id: &str, game: &str, root: &Path, g
         };
         plan.push(PlanFile { path: rel.clone(), action: action.into() });
     }
-    if plan.iter().filter(|f| f.action == "replace").count() > 0 {
-        warnings.push("Some game files will be replaced; they are backed up first.".into());
-    }
-    if let Some(n) = &spec.note {
-        warnings.push(n.clone());
-    }
+    // Replaced files: the file list marks them and the dialog's backup line says what happens to them.
     warnings.extend(foreign_proxy_warnings(root, &plan));
     // File conflicts: another mod installed here already wrote some of these files.
     let mine: std::collections::HashSet<String> = plan.iter().map(|f| f.path.to_lowercase()).collect();
@@ -412,11 +409,61 @@ pub fn prepare_in(spec: &InstallSpec, entry_id: &str, game: &str, root: &Path, g
         requires: spec.requires.clone(),
         warnings,
         backup_root: backup_root(data).to_string_lossy().into(),
+        admin: needs_admin(root),
     })
+}
+
+/// The elevated copy step: `elevate::run` in the app, a plain copy in tests.
+type Elevated<'a> = &'a dyn Fn(&[crate::elevate::Op]) -> Result<(), String>;
+
+/// A folder only an administrator may write (TMNF/TMUF default to `C:\Program Files (x86)`).
+fn needs_admin(root: &Path) -> bool {
+    cfg!(windows) && crate::elevate::writable(root) == Ok(false)
+}
+
+/// Writes files into an admin-only folder and removes others: the files are staged in the launcher's data
+/// folder, copied with one UAC prompt (`elevate.rs`) and then checked from the normal side.
+fn write_admin(root: &Path, data: &Path, files: &[(PathBuf, Vec<u8>)], delete: &[PathBuf], elevated: Elevated) -> Result<(), String> {
+    let stage = data.join("TM Horizon backups").join("stage").join(stamp());
+    let mut ops = Vec::new();
+    let mut dirs = std::collections::BTreeSet::new();
+    std::fs::create_dir_all(&stage).map_err(|e| e.to_string())?;
+    for (i, (to, b)) in files.iter().enumerate() {
+        if let Some(d) = to.parent().filter(|d| fsx::norm(d) != fsx::norm(root) && !d.is_dir()) {
+            dirs.insert(d.to_path_buf());
+        }
+        let from = stage.join(format!("{i}.part"));
+        std::fs::write(&from, b).map_err(|e| format!("{}: {e}", from.display()))?;
+        ops.push(crate::elevate::Op::Copy { from, to: to.clone() });
+    }
+    let mut all: Vec<crate::elevate::Op> = dirs.into_iter().map(crate::elevate::Op::MkDir).collect();
+    all.extend(ops);
+    all.extend(delete.iter().cloned().map(crate::elevate::Op::Delete));
+    let r = elevated(&all);
+    let _ = std::fs::remove_dir_all(&stage);
+    match r {
+        Ok(()) => {}
+        Err(e) if e == "cancelled" => return Err("Cancelled: Windows asked for admin rights and got no yes. Nothing was changed.".into()),
+        Err(e) => return Err(format!("Copying as administrator failed ({e}).")),
+    }
+    for (to, b) in files {
+        if std::fs::read(to).map(|x| x != *b).unwrap_or(true) {
+            return Err(format!("{}: not written", to.display()));
+        }
+    }
+    if let Some(p) = delete.iter().find(|p| p.exists()) {
+        return Err(format!("{}: not removed", p.display()));
+    }
+    Ok(())
 }
 
 /// Writes the prepared files: replaced ones are backed up, new ones recorded for restore.
 pub fn apply(entry_id: &str, game: &str, data: &Path) -> Result<String, String> {
+    apply_with(entry_id, game, data, &crate::elevate::run, None)
+}
+
+/// `apply`; `force_admin` = take the admin path whatever the folder allows (tests).
+fn apply_with(entry_id: &str, game: &str, data: &Path, elevated: Elevated, force_admin: Option<bool>) -> Result<String, String> {
     let s = staged().lock().unwrap().remove(&format!("{entry_id}|{game}")).ok_or("Nothing prepared; open the dialog again")?;
     if s.kind == "tmloader-product" {
         crate::tmloader::ensure_idle()?;
@@ -446,15 +493,28 @@ pub fn apply(entry_id: &str, game: &str, data: &Path) -> Result<String, String> 
     }
     let manifest = serde_json::json!({ "created": fsx::now_iso(), "reason": format!("{entry_id} {}", s.version), "root": s.root.to_string_lossy(), "replaced": replaced, "added": added, "dinput8": s.dinput8 });
     std::fs::write(bdir.join("manifest.json"), manifest.to_string()).map_err(|e| e.to_string())?;
-    let mut written = 0;
+    let mut todo = Vec::new();
     for (rel, b) in &s.files {
         let p = target_with(&s.root, rel, s.dinput8)?;
         if p.exists() && std::fs::read(&p).map(|x| x == *b).unwrap_or(false) {
             continue;
         }
-        // Separate installations: a hard link to the original game becomes a real copy first.
-        put_file(&p, b, s.dinput8)?;
-        written += 1;
+        todo.push((p, b.clone()));
+    }
+    let written = todo.len();
+    if force_admin.unwrap_or_else(|| needs_admin(&s.root)) {
+        if !todo.is_empty() {
+            if let Err(e) = write_admin(&s.root, data, &todo, &[], elevated) {
+                // Nothing went in: no backup to list.
+                let _ = std::fs::remove_dir_all(&bdir);
+                return Err(e);
+            }
+        }
+    } else {
+        for (p, b) in &todo {
+            // Separate installations: a hard link to the original game becomes a real copy first.
+            put_file(p, b, s.dinput8)?;
+        }
     }
     let rec = crate::updates::InstallRecord {
         entry_id: entry_id.into(),
@@ -519,6 +579,10 @@ pub fn list_backups(data: &Path) -> Vec<Backup> {
 
 /// Undoes an install: replaced files come back, files it added are removed.
 pub fn restore(id: &str, data: &Path) -> Result<String, String> {
+    restore_with(id, data, &crate::elevate::run, None)
+}
+
+fn restore_with(id: &str, data: &Path, elevated: Elevated, force_admin: Option<bool>) -> Result<String, String> {
     if id.contains(['/', '\\']) || id.contains("..") {
         return Err("bad backup id".into());
     }
@@ -528,6 +592,24 @@ pub fn restore(id: &str, data: &Path) -> Result<String, String> {
     fsx::check(&root)?;
     let list = |k: &str| m[k].as_array().cloned().unwrap_or_default().into_iter().filter_map(|x| x.as_str().map(String::from)).collect::<Vec<_>>();
     let d8 = m["dinput8"] == true;
+    if force_admin.unwrap_or_else(|| needs_admin(&root)) {
+        let mut back = Vec::new();
+        for rel in list("replaced") {
+            let b = std::fs::read(bdir.join("files").join(rel.replace('/', std::path::MAIN_SEPARATOR_STR))).map_err(|e| e.to_string())?;
+            back.push((target_with(&root, &rel, d8)?, b));
+        }
+        let mut gone = Vec::new();
+        for rel in list("added") {
+            let p = target_with(&root, &rel, d8)?;
+            if p.is_file() {
+                gone.push(p);
+            }
+        }
+        if !back.is_empty() || !gone.is_empty() {
+            write_admin(&root, data, &back, &gone, elevated)?;
+        }
+        return Ok(format!("Restored ({} files back, {} removed)", back.len(), gone.len()));
+    }
     for rel in list("replaced") {
         let b = std::fs::read(bdir.join("files").join(rel.replace('/', std::path::MAIN_SEPARATOR_STR))).map_err(|e| e.to_string())?;
         let p = target_with(&root, &rel, d8)?;
@@ -620,6 +702,61 @@ mod tests {
         assert!(target(&root, "dinput8.dll").is_err(), "never a dinput8.dll");
         assert!(target(&fsx::eswc_protected_dir(), "x.txt").is_err(), "never the StarForce folder");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Stand-in for the UAC step: checks the cmd line, then does the ops itself.
+    fn fake_elevated(ops: &[crate::elevate::Op]) -> Result<(), String> {
+        crate::elevate::cmd_params(ops)?;
+        for op in ops {
+            match op {
+                crate::elevate::Op::Copy { from, to } => {
+                    std::fs::copy(from, to).map_err(|e| e.to_string())?;
+                }
+                crate::elevate::Op::Delete(p) => std::fs::remove_file(p).map_err(|e| e.to_string())?,
+                crate::elevate::Op::MkDir(d) => std::fs::create_dir_all(d).map_err(|e| e.to_string())?,
+            }
+        }
+        Ok(())
+    }
+
+    /// A game folder only an admin may write (Program Files): one elevated step installs (new subfolder
+    /// included) and one restores; a cancelled prompt changes nothing and leaves no backup behind.
+    #[test]
+    fn install_and_restore_as_admin() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("TmUnitedForever");
+        let data = t.path().join("data");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("OpenAL32.dll"), b"old al").unwrap();
+        let stage = |id: &str| {
+            staged().lock().unwrap().insert(
+                format!("{id}|tmuf"),
+                Staged {
+                    dinput8: false, version: "1".into(), root: root.clone(), kind: "files".into(),
+                    files: vec![("OpenAL32.dll".into(), b"new al".to_vec()), ("alsoft.ini".into(), b"hrtf = true".to_vec()), ("hrtf/D1.mhr".into(), b"mhr".to_vec())],
+                    spec: None, source: "https://example.org/al.zip".into(), asset: "al.zip".into(), sha256: String::new(),
+                },
+            );
+        };
+        stage("al");
+        let cancel = |_: &[crate::elevate::Op]| -> Result<(), String> { Err("cancelled".into()) };
+        assert!(apply_with("al", "tmuf", &data, &cancel, Some(true)).unwrap_err().starts_with("Cancelled"));
+        assert_eq!(std::fs::read(root.join("OpenAL32.dll")).unwrap(), b"old al");
+        assert!(list_backups(&data).is_empty(), "a cancelled install leaves no backup");
+        stage("al");
+        apply_with("al", "tmuf", &data, &fake_elevated, Some(true)).unwrap();
+        assert_eq!(std::fs::read(root.join("OpenAL32.dll")).unwrap(), b"new al");
+        assert_eq!(std::fs::read(root.join("hrtf").join("D1.mhr")).unwrap(), b"mhr");
+        assert!(!data.join("TM Horizon backups").join("stage").read_dir().unwrap().any(|_| true), "staged copies are cleaned up");
+        let b = list_backups(&data);
+        assert_eq!(b.len(), 1);
+        restore_with(&b[0].id, &data, &fake_elevated, Some(true)).unwrap();
+        assert_eq!(std::fs::read(root.join("OpenAL32.dll")).unwrap(), b"old al");
+        assert!(!root.join("alsoft.ini").exists() && !root.join("hrtf").join("D1.mhr").exists());
+        // An elevated step that reports success but wrote nothing is caught by the check afterwards.
+        stage("al");
+        let lie = |_: &[crate::elevate::Op]| -> Result<(), String> { Ok(()) };
+        assert!(apply_with("al", "tmuf", &data, &lie, Some(true)).unwrap_err().ends_with("not written"));
     }
 
     /// A file mod installed into a separate installation replaces the hard link there; the

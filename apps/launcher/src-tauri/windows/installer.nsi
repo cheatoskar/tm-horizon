@@ -48,6 +48,11 @@ ${StrLoc}
 
 !define MANUFACTURER "{{manufacturer}}"
 !define PRODUCTNAME "{{product_name}}"
+; Shown name. PRODUCTNAME stays "TM Horizon" because it also forms the install folder, the uninstall registry key
+; and the update asset name; changing it would create a second install next to the old one.
+!define DISPLAYNAME "${PRODUCTNAME} Launcher"
+; Shortcut name. A fresh install creates it; installs over an older version rename "${PRODUCTNAME}.lnk" (TmhRenameShortcut).
+!define SHORTCUTNAME "${DISPLAYNAME}"
 !define VERSION "{{version}}"
 !define VERSIONWITHBUILD "{{version_with_build}}"
 !define HOMEPAGE "{{homepage}}"
@@ -85,7 +90,7 @@ Var NoShortcutMode
 Var WixMode
 Var OldMainBinaryName
 
-Name "${PRODUCTNAME}"
+Name "${DISPLAYNAME}"
 BrandingText "${COPYRIGHT}"
 OutFile "${OUTFILE}"
 
@@ -96,8 +101,8 @@ OutFile "${OUTFILE}"
 InstallDir "${PLACEHOLDER_INSTALL_DIR}"
 
 VIProductVersion "${VERSIONWITHBUILD}"
-VIAddVersionKey "ProductName" "${PRODUCTNAME}"
-VIAddVersionKey "FileDescription" "${PRODUCTNAME}"
+VIAddVersionKey "ProductName" "${DISPLAYNAME}"
+VIAddVersionKey "FileDescription" "${DISPLAYNAME}"
 VIAddVersionKey "LegalCopyright" "${COPYRIGHT}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
@@ -533,23 +538,23 @@ LangString choowHowToInstall 0 ""
 ; TM Horizon: own strings (finish page, downgrade question)
 !ifdef LANG_ENGLISH
   LangString tmhFinish ${LANG_ENGLISH} "&Finish"
-  LangString tmhRunApp ${LANG_ENGLISH} "Start ${PRODUCTNAME}"
-  LangString tmhDowngrade ${LANG_ENGLISH} "A newer version of ${PRODUCTNAME} is installed. Install ${VERSION} over it?$\nYour settings and data stay."
+  LangString tmhRunApp ${LANG_ENGLISH} "Start ${DISPLAYNAME}"
+  LangString tmhDowngrade ${LANG_ENGLISH} "A newer version of ${DISPLAYNAME} is installed. Install ${VERSION} over it?$\nYour settings and data stay."
 !endif
 !ifdef LANG_GERMAN
   LangString tmhFinish ${LANG_GERMAN} "&Fertigstellen"
-  LangString tmhRunApp ${LANG_GERMAN} "${PRODUCTNAME} starten"
-  LangString tmhDowngrade ${LANG_GERMAN} "Eine neuere Version von ${PRODUCTNAME} ist installiert. ${VERSION} darüber installieren?$\nEinstellungen und Daten bleiben erhalten."
+  LangString tmhRunApp ${LANG_GERMAN} "${DISPLAYNAME} starten"
+  LangString tmhDowngrade ${LANG_GERMAN} "Eine neuere Version von ${DISPLAYNAME} ist installiert. ${VERSION} darüber installieren?$\nEinstellungen und Daten bleiben erhalten."
 !endif
 !ifdef LANG_FRENCH
   LangString tmhFinish ${LANG_FRENCH} "&Terminer"
-  LangString tmhRunApp ${LANG_FRENCH} "Lancer ${PRODUCTNAME}"
-  LangString tmhDowngrade ${LANG_FRENCH} "Une version plus récente de ${PRODUCTNAME} est installée. Installer ${VERSION} par-dessus ?$\nTes réglages et données sont conservés."
+  LangString tmhRunApp ${LANG_FRENCH} "Lancer ${DISPLAYNAME}"
+  LangString tmhDowngrade ${LANG_FRENCH} "Une version plus récente de ${DISPLAYNAME} est installée. Installer ${VERSION} par-dessus ?$\nTes réglages et données sont conservés."
 !endif
 !ifdef LANG_POLISH
   LangString tmhFinish ${LANG_POLISH} "&Zakończ"
-  LangString tmhRunApp ${LANG_POLISH} "Uruchom ${PRODUCTNAME}"
-  LangString tmhDowngrade ${LANG_POLISH} "Zainstalowana jest nowsza wersja ${PRODUCTNAME}. Zainstalować ${VERSION} na niej?$\nUstawienia i dane zostaną zachowane."
+  LangString tmhRunApp ${LANG_POLISH} "Uruchom ${DISPLAYNAME}"
+  LangString tmhDowngrade ${LANG_POLISH} "Zainstalowana jest nowsza wersja ${DISPLAYNAME}. Zainstalować ${VERSION} na niej?$\nUstawienia i dane zostaną zachowane."
 !endif
 
 Function .onInit
@@ -725,6 +730,20 @@ Section WebView2
   ${EndIf}
 SectionEnd
 
+; The app was renamed "TM Horizon" -> "TM Horizon Launcher": renames our old shortcut in DIR, only when it points to
+; this install and the new name is free. Runs before the shortcuts are created, so a reinstall does not end up with
+; both names. Taskbar pins are separate copies and keep working.
+!macro TmhRenameShortcut DIR
+  ${If} ${FileExists} "${DIR}\${PRODUCTNAME}.lnk"
+  ${AndIfNot} ${FileExists} "${DIR}\${SHORTCUTNAME}.lnk"
+    !insertmacro IsShortcutTarget "${DIR}\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+    Pop $0
+    ${If} $0 = 1
+      Rename "${DIR}\${PRODUCTNAME}.lnk" "${DIR}\${SHORTCUTNAME}.lnk"
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 Section Install
   SetOutPath $INSTDIR
 
@@ -759,7 +778,7 @@ Section Install
   ; Create file associations
   {{#each file_associations as |association| ~}}
     {{#each association.ext as |ext| ~}}
-       !insertmacro APP_ASSOCIATE "{{ext}}" "{{or association.name ext}}" "{{association-description association.description ext}}" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0" "Open with ${PRODUCTNAME}" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
+       !insertmacro APP_ASSOCIATE "{{ext}}" "{{or association.name ext}}" "{{association-description association.description ext}}" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0" "Open with ${DISPLAYNAME}" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
     {{/each}}
   {{/each}}
 
@@ -794,7 +813,7 @@ Section Install
   WriteRegStr SHCTX "${UNINSTKEY}" "MainBinaryName" "${MAINBINARYNAME}.exe"
 
   ; Registry information for add/remove programs
-  WriteRegStr SHCTX "${UNINSTKEY}" "DisplayName" "${PRODUCTNAME}"
+  WriteRegStr SHCTX "${UNINSTKEY}" "DisplayName" "${DISPLAYNAME}"
   WriteRegStr SHCTX "${UNINSTKEY}" "DisplayIcon" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\""
   WriteRegStr SHCTX "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr SHCTX "${UNINSTKEY}" "Publisher" "${MANUFACTURER}"
@@ -813,6 +832,13 @@ Section Install
     WriteRegStr SHCTX "${UNINSTKEY}" "URLUpdateInfo" "${HOMEPAGE}"
     WriteRegStr SHCTX "${UNINSTKEY}" "HelpLink" "${HOMEPAGE}"
   !endif
+
+  ; Old shortcut names ("TM Horizon.lnk") of this install get the new name
+  !insertmacro TmhRenameShortcut "$SMPROGRAMS"
+  !if "${STARTMENUFOLDER}" != ""
+    !insertmacro TmhRenameShortcut "$SMPROGRAMS\$AppStartMenuFolder"
+  !endif
+  !insertmacro TmhRenameShortcut "$DESKTOP"
 
   ; Create start menu shortcut
   !insertmacro MUI_STARTMENU_WRITE_BEGIN Application
@@ -942,6 +968,31 @@ Section Uninstall
       !insertmacro UnpinShortcut "$DESKTOP\${PRODUCTNAME}.lnk"
       Delete "$DESKTOP\${PRODUCTNAME}.lnk"
     ${EndIf}
+
+    ; Shortcuts of new installs carry the display name
+    ; Remove start menu shortcut
+    !insertmacro MUI_STARTMENU_GETFOLDER Application $AppStartMenuFolder
+    !insertmacro IsShortcutTarget "$SMPROGRAMS\$AppStartMenuFolder\${SHORTCUTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+    Pop $0
+    ${If} $0 = 1
+      !insertmacro UnpinShortcut "$SMPROGRAMS\$AppStartMenuFolder\${SHORTCUTNAME}.lnk"
+      Delete "$SMPROGRAMS\$AppStartMenuFolder\${SHORTCUTNAME}.lnk"
+      RMDir "$SMPROGRAMS\$AppStartMenuFolder"
+    ${EndIf}
+    !insertmacro IsShortcutTarget "$SMPROGRAMS\${SHORTCUTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+    Pop $0
+    ${If} $0 = 1
+      !insertmacro UnpinShortcut "$SMPROGRAMS\${SHORTCUTNAME}.lnk"
+      Delete "$SMPROGRAMS\${SHORTCUTNAME}.lnk"
+    ${EndIf}
+
+    ; Remove desktop shortcuts
+    !insertmacro IsShortcutTarget "$DESKTOP\${SHORTCUTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+    Pop $0
+    ${If} $0 = 1
+      !insertmacro UnpinShortcut "$DESKTOP\${SHORTCUTNAME}.lnk"
+      Delete "$DESKTOP\${SHORTCUTNAME}.lnk"
+    ${EndIf}
   ${EndIf}
 
   ; Remove registry information for add/remove programs
@@ -1041,11 +1092,11 @@ Function CreateOrUpdateStartMenuShortcut
 
   !if "${STARTMENUFOLDER}" != ""
     CreateDirectory "$SMPROGRAMS\$AppStartMenuFolder"
-    CreateShortcut "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
-    !insertmacro SetLnkAppUserModelId "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk"
+    CreateShortcut "$SMPROGRAMS\$AppStartMenuFolder\${SHORTCUTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+    !insertmacro SetLnkAppUserModelId "$SMPROGRAMS\$AppStartMenuFolder\${SHORTCUTNAME}.lnk"
   !else
-    CreateShortcut "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
-    !insertmacro SetLnkAppUserModelId "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+    CreateShortcut "$SMPROGRAMS\${SHORTCUTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+    !insertmacro SetLnkAppUserModelId "$SMPROGRAMS\${SHORTCUTNAME}.lnk"
   !endif
 FunctionEnd
 
@@ -1068,6 +1119,6 @@ Function CreateOrUpdateDesktopShortcut
     ${EndIf}
   ${EndIf}
 
-  CreateShortcut "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
-  !insertmacro SetLnkAppUserModelId "$DESKTOP\${PRODUCTNAME}.lnk"
+  CreateShortcut "$DESKTOP\${SHORTCUTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+  !insertmacro SetLnkAppUserModelId "$DESKTOP\${SHORTCUTNAME}.lnk"
 FunctionEnd

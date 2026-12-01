@@ -210,6 +210,10 @@ export interface HubBackend {
   on?(fn: (e: NativeEvent) => void): () => void;
   setProfileMod?(profile: string, modId: string, on: boolean): Promise<ActionResult>;
   openMap?(gameId: string, profileName: string | null, path: string): Promise<ActionResult>;
+  /** TMNF/TMUF: the TMX record of a saved map (null: no record or not asked yet). Native only. */
+  raceRecordInfo?(gameId: string, path: string): Promise<{ site: string; replayId: number; time: number; player: string } | null>;
+  /** TMNF/TMUF: downloads the map's TMX record replay and opens it in the game (its "Play against / Watch" dialog). */
+  raceRecord?(gameId: string, profileName: string | null, path: string): Promise<ActionResult>;
   launchPreview?(gameId: string, profileName: string | null, instanceId?: string | null): Promise<string | null>;
   /** Separate installations per profile (hard-linked game folders). Errors are thrown as strings. */
   instances?: {
@@ -337,6 +341,8 @@ export interface HubBackend {
   readme?(repoUrl: string): Promise<string>;
   /** Newest GitHub releases of a mod's repository. */
   releases?(repoUrl: string): Promise<RepoRelease[]>;
+  /** Newest release of each repository, fetched from GitHub with a one-hour cache (News freshness; native app only). */
+  newsReleases?(repoUrls: string[]): Promise<[string, RepoRelease][]>;
   openplanet?: {
     catalog(force?: boolean): Promise<OpPlugin[]>;
     installed(game: string): Promise<OpInstalledInfo>;
@@ -438,6 +444,9 @@ export interface HhCatalog { source: HhSource; plugins: HhPluginMeta[]; targets:
 export interface HhWhere { game: string; dir?: string | null; profile?: string | null }
 /** An installed Horizon Host and the newest version of its source (local build folder or GitHub). */
 export interface HostUpdate { game: string; dir: string; label: string; installed: string; latest: string | null; update: boolean; source: 'dev' | 'github'; error: string | null }
+/** The in-game menu look (host.json ui.* keys of client 0.3.3+): theme 0 Stadium / 1 Exchange / 2 Classic, menuMode 0 by theme / 1 fullscreen / 2 window, background 0 light / 1 medium / 2 dark, blur 0 / 1. */
+export interface HhLook { theme: number; menuMode: number; background: number; blur: number }
+export interface HhLookInfo { look: HhLook; /** Any ui.* key is already set. */ configured: boolean; welcomeDone: boolean; /** Read from the shared setup file. */ shared: boolean; path: string; /** The game runs: nothing can be written. */ running: boolean }
 export interface HorizonApi {
   /** Installed Horizon Hosts against the source's newest version; nothing is installed. */
   updates?(): Promise<HostUpdate[]>;
@@ -462,12 +471,14 @@ export interface HorizonApi {
   tmlRemove(): Promise<ActionResult>;
   tmlSetProfile(profile: string, on: boolean): Promise<ActionResult>;
   catalog(): Promise<HhCatalog>;
+  lookGet?(w: HhWhere): Promise<HhLookInfo>;
+  lookSet?(w: HhWhere, look: HhLook): Promise<ActionResult>;
 }
 
 export interface EswcPlanFile { name: string; action: 'new' | 'replace' | 'keep' | 'same' | 'remove' }
 export interface EswcPlan { modId: string; version: string; installed: string | null; files: EswcPlanFile[]; conflicts: string[]; touchesDinput8: boolean; backupRoot: string }
 export type { InstallSpec } from '@tm-hub/shared';
-export interface CatalogPlan { entryId: string; version: string; game: string; root: string; files: { path: string; action: 'new' | 'replace' | 'same' }[]; requires: string[]; warnings: string[]; backupRoot: string }
+export interface CatalogPlan { entryId: string; version: string; game: string; root: string; files: { path: string; action: 'new' | 'replace' | 'same' }[]; requires: string[]; warnings: string[]; backupRoot: string; admin?: boolean }
 export interface CatalogBackup { id: string; created: string; reason: string; files: string[] }
 export interface EswcBackup { id: string; created: string; reason: string; files: string[] }
 

@@ -48,8 +48,7 @@ export function HostServers() {
     <div className="hs-page">
       <div className="hs-head">
         <div>
-          <h2>{t('host.title')}</h2>
-          <span className="dim small">{t('host.sub')}</span>
+          <span className="dim">{t('host.sub')}</span>
         </div>
         <button className="btn primary" onClick={newServer}><Plus size={16} />{t('host.new')}</button>
       </div>

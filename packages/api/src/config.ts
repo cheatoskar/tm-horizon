@@ -46,6 +46,8 @@ export interface HubConfig {
   };
   github: {
     repos: string[];
+    /** Games of a configured repository (lower-case "owner/repo" key); catalog entries add their own. */
+    repoGames?: Record<string, GameId[]>;
     ttlMinutesAnonymous: number;
     ttlMinutesToken: number;
     minRemaining: number;

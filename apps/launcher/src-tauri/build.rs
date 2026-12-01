@@ -23,5 +23,20 @@ fn main() {
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("catalog.json");
     std::fs::write(out, json).unwrap();
 
+    // The exe's version info (FileDescription, ProductName) is what Windows shows in Task Manager and on taskbar
+    // buttons. tauri-build takes both from productName, which stays "TM Horizon" (it forms the install folder, the
+    // uninstall key and the release asset names). Only for this resource: merge productName into TAURI_CONFIG, which
+    // tauri-build reads. The variable lives in this build script only; the app's own config and the bundler are
+    // untouched. `tauri build --config` passes its JSON the same way, so it is kept (its own productName wins).
+    let shown = r#""productName":"TM Horizon Launcher""#;
+    let cfg = match std::env::var("TAURI_CONFIG") {
+        Ok(c) if c.trim_start().starts_with('{') => {
+            let rest = c.trim_start()[1..].trim_start();
+            if rest.starts_with('}') { format!("{{{shown}}}") } else { format!("{{{shown},{rest}") }
+        }
+        _ => format!("{{{shown}}}"),
+    };
+    std::env::set_var("TAURI_CONFIG", cfg);
+
     tauri_build::build()
 }

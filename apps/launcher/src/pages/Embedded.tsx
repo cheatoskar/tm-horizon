@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { TmxUploadLink } from '../ui/TmxUpload';
 import { insetRect, onWebLayer, overlayOpen, setEmbedded, webInset } from '../ui/webLayer';
-import { ArrowLeft, ArrowRight, Bot, Check, CheckCircle2, ChevronDown, Download, ExternalLink, FileSearch, FolderOpen, Loader2, Package, Lock, Play, Puzzle, RotateCw, ServerOff, Wrench, X, XCircle } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bot, Check, CheckCircle2, ChevronDown, Download, ExternalLink, FileSearch, FolderOpen, Loader2, Package, Lock, Play, Puzzle, RotateCw, ServerOff, Trophy, Wrench, X, XCircle } from 'lucide-react';
 import { go, isTasProfile, mapResult, tmlName, useHubState } from '../state';
 import { tr, useI18n, useT } from '../i18n';
 import { CATALOG } from '../data/hub';
@@ -390,6 +390,21 @@ function ShelfItem({ d }: { d: WebDownload }) {
     if (!d.path || !backend.openMap) return;
     hub.toast(mapResult(await backend.openMap(d.game, g.family === 'forever' ? tmlName(hub.profileFor(d.game)) : null, d.path)));
   };
+  // TMNF/TMUF maps: the button shows only when TMX has a record replay for the map.
+  const [record, setRecord] = useState(false);
+  const [racing, setRacing] = useState(false);
+  const raceable = d.kind === 'map' && !!d.success && !!d.path && g.installed && (d.game === 'tmnf' || d.game === 'tmuf') && !!backend.raceRecordInfo;
+  useEffect(() => {
+    let live = true;
+    if (raceable) backend.raceRecordInfo!(d.game, d.path!).then((r) => { if (live) setRecord(!!r); });
+    return () => { live = false; };
+  }, [raceable, d.game, d.path]);
+  const raceRecord = async () => {
+    if (!d.path || !backend.raceRecord) return;
+    setRacing(true);
+    hub.toast(mapResult(await backend.raceRecord(d.game, tmlName(hub.profileFor(d.game)), d.path)));
+    setRacing(false);
+  };
   // Replays from TMTAS (or any replay on Forever): open them with a profile that has TMInterface on.
   const tasProfile = g.family === 'forever' && d.kind === 'replay' ? hub.profilesFor(d.game).find((p) => p.real && isTasProfile(p) && tmlName(p)) : undefined;
   const openTmi = async () => {
@@ -408,6 +423,7 @@ function ShelfItem({ d }: { d: WebDownload }) {
           <Play size={14} fill="currentColor" /> {t('common.play')}
         </button>
       )}
+      {record && <button className="btn ghost sm" disabled={racing} onClick={raceRecord} title={t('web.raceRecordTip')}><Trophy size={14} /> {t('web.raceRecord')}</button>}
       {d.kind === 'map' && d.success && d.path && <button className="btn ghost sm" onClick={() => inspectMap({ path: d.path! })} title={t('mapinfo.inspectTip')}><FileSearch size={14} /> {t('mapinfo.inspect')}</button>}
       {tasProfile && d.success && <button className="btn ghost sm" onClick={openTmi} title={t('web.tmiTip', { profile: tasProfile.name })}><Bot size={14} /> {t('web.openTmi')}</button>}
       {d.success && <button className="btn ghost sm" onClick={() => d.path && backend.reveal?.(d.path)}><FolderOpen size={14} /> {t('common.folder')}</button>}

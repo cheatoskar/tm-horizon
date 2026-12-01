@@ -172,7 +172,7 @@ export function CatalogCard({ c, autoInstall = false }: { c: CatalogMod; autoIns
           <SrcBadge src={catalogSrc(c)} />
         </div>
         <p className="clamp2">{c.description}</p>
-        <div className="modcard-tags">{c.games.map((g) => <GameChip key={g} id={g} />)}{c.modType && <span className="cat">{c.modType}</span>}{hint && <span className="dim small ellip" title={hint}>{hint}</span>}</div>
+        <div className="modcard-tags">{c.modType && <span className="mc-cats"><span className="cat">{c.modType}</span></span>}{c.games.length > 0 && <span className="mc-games">{c.games.map((g) => <GameChip key={g} id={g} />)}</span>}{hint && <span className="dim small ellip" title={hint}>{hint}</span>}</div>
         {!url && c.community && <div className="dim small">{note ?? t('mods.discordOnly')}</div>}
         {url && note && <div className="dim small clamp2" title={note}>{note}</div>}
       </div>
@@ -213,10 +213,10 @@ export function OpCard({ p, page = false }: { p: OpPlugin; page?: boolean }) {
         <div className="modcard-title"><b title={p.name}>{p.name}</b><span className="dim">{p.authors.join(', ')}</span><SrcBadge src="openplanet" /></div>
         <p className="clamp2">{p.short}</p>
         <div className="modcard-tags">
-          {opGameIds(p).slice(0, 4).map((g) => <GameChip key={g} id={g} />)}
-          {p.signed
+          <span className="mc-cats">{p.signed
             ? <span className="pill tiny ok-pill" title={t('op.signedTip')}><ShieldCheck size={11} /> {t('op.signed')}{p.signType && p.signType !== 'regular' ? ` (${p.signType})` : ''}</span>
-            : <span className="pill tiny warn-pill" title={t('op.unsignedTip')}><ShieldAlert size={11} /> {t('op.unsigned')}</span>}
+            : <span className="pill tiny warn-pill" title={t('op.unsignedTip')}><ShieldAlert size={11} /> {t('op.unsigned')}</span>}</span>
+          {opGameIds(p).length > 0 && <span className="mc-games">{opGameIds(p).slice(0, 4).map((g) => <GameChip key={g} id={g} />)}</span>}
           <span className="dim small">{p.version}</span>
           <span className="dim small"><Download size={12} /> {fmtNum(p.downloads)}</span>
         </div>

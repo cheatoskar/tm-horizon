@@ -1,0 +1,33 @@
+/* Checkboxes: one drawn box everywhere instead of the browser's own square (rounded, accent fill, tick in the
+   accent's ink colour). Sizes set elsewhere (.page-pick, .wiz-item) still win where they load later. */
+input[type='checkbox'] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  display: inline-grid;
+  place-content: center;
+  vertical-align: middle;
+  border-radius: 5px;
+  border: 1.5px solid rgba(var(--tint), 0.3);
+  background: rgba(var(--tint), 0.04);
+  cursor: pointer;
+  transition: background-color 0.12s, border-color 0.12s;
+}
+input[type='checkbox']::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  background: var(--acc-ink);
+  clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
+  transform: scale(0);
+  transition: transform 0.12s ease-out;
+}
+input[type='checkbox']:hover:not(:disabled) { border-color: rgba(var(--tint), 0.55); }
+input[type='checkbox']:checked,
+input[type='checkbox']:indeterminate { background: var(--acc); border-color: var(--acc); }
+input[type='checkbox']:checked::before { transform: scale(1); }
+input[type='checkbox']:indeterminate::before { height: 2px; clip-path: none; transform: scale(1); }
+input[type='checkbox']:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+input[type='checkbox']:disabled { opacity: 0.45; cursor: default; }

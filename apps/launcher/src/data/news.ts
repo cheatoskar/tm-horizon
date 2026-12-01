@@ -25,6 +25,33 @@ export function loadOlderNews(): Promise<void> {
 /** True while some site may still have older posts. */
 export const moreNews = () => !!backend.exchangeNewsOlder && !!posts && posts.length > 0 && doneHosts.size < new Set(posts.map((p) => p.host)).size;
 
+let relAt = 0;
+let relRun: Promise<boolean> | null = null;
+/** The hub's project list can be a day behind, so the newest releases (own projects first, then the newest
+ * listed) are asked from GitHub directly: once an hour at most, the native side caches an hour per repository
+ * and asks 12 repositories at most. True when a release changed. */
+function refreshReleases(): Promise<boolean> {
+  if (!backend.newsReleases || Date.now() - relAt < 3600_000) return Promise.resolve(false);
+  if (relRun) return relRun;
+  const live = projectsFile.projects.filter((p) => !p.archived);
+  const own = live.filter((p) => /^https:\/\/github\.com\/cheatoskar\//i.test(p.url));
+  const newest = live.filter((p) => !own.includes(p) && p.release?.published)
+    .sort((a, b) => b.release!.published!.localeCompare(a.release!.published!));
+  const urls = [...own, ...newest].slice(0, 12).map((p) => p.url);
+  relRun = backend.newsReleases(urls).then((rows) => {
+    relAt = Date.now();
+    let changed = false;
+    for (const [url, r] of rows) {
+      const p = projectsFile.projects.find((x) => x.url === url);
+      if (!p || !r.date || (p.release?.published ?? '') >= r.date) continue;
+      p.release = { ...(p.release ?? {}), tag: r.tag, published: r.date, url: r.url, notes: r.notes } as typeof p.release;
+      changed = true;
+    }
+    return changed;
+  }).catch(() => false).finally(() => { relRun = null; });
+  return relRun;
+}
+
 /** The Exchange posts (shared cache with the News page). */
 export const loadExchangePosts = () => load();
 
@@ -75,8 +102,10 @@ function releaseCover(n: NewsItem): Promise<string | null> {
 export function useNews(limit = 40): { items: NewsItem[]; loading: boolean; hasExchange: boolean } {
   const [ex, setEx] = useState<ExchangePost[] | null>(posts);
   const [covers, setCovers] = useState<Record<string, string | null>>({});
+  const [, setRel] = useState(0);
   useEffect(() => {
     let live = true;
+    refreshReleases().then((c) => { if (live && c) setRel((v) => v + 1); });
     load().then((p) => { if (live) setEx(p); });
     listeners.add(setEx);
     return () => { live = false; listeners.delete(setEx); };

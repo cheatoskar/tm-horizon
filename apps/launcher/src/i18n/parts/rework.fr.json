@@ -1,0 +1,21 @@
+{
+  "rw.all": "Tout",
+  "rw.pinned": "Épinglé",
+  "rw.latest": "Récent",
+  "rw.posts.one": "{n} article",
+  "rw.posts.other": "{n} articles",
+  "rw.releases.one": "{n} version",
+  "rw.releases.other": "{n} versions",
+  "rw.comingUp": "À venir",
+  "rw.needsLook": "À vérifier",
+  "rw.inProfile": "Dans ce profil",
+  "rw.media": "Captures et clips",
+  "rw.gallery": "Galerie",
+  "rw.view": "Affichage",
+  "rw.newFor": "Nouveau pour {game}",
+  "rw.updates": "Mises à jour",
+  "rw.updated": "{name} {v} dans \"{profile}\"",
+  "home.noEventsAll": "Aucun événement pour le moment.",
+  "home.noServersAll": "Aucun serveur à afficher.",
+  "home.noCommunityAll": "Aucune communauté dans la liste."
+}

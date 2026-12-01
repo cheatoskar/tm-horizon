@@ -163,8 +163,12 @@ fn now() -> u64 {
 
 /// Cached JSON value `{at, data}` younger than a day.
 fn read_cache(file: &Path) -> Option<serde_json::Value> {
+    read_cache_age(file, DAY)
+}
+
+fn read_cache_age(file: &Path, max_age: u64) -> Option<serde_json::Value> {
     let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
-    (now().saturating_sub(v["at"].as_u64()?) < DAY).then(|| v["data"].clone())
+    (now().saturating_sub(v["at"].as_u64()?) < max_age).then(|| v["data"].clone())
 }
 
 fn write_cache(file: &Path, data: &serde_json::Value) {
@@ -185,9 +189,14 @@ pub fn readme_for(cache: &Path, repo_url: &str) -> Result<String, String> {
 }
 
 pub fn releases_for(cache: &Path, repo_url: &str) -> Result<Vec<Release>, String> {
+    releases_for_age(cache, repo_url, DAY)
+}
+
+/// Same list, but a cached copy older than `max_age` seconds is fetched again.
+pub fn releases_for_age(cache: &Path, repo_url: &str, max_age: u64) -> Result<Vec<Release>, String> {
     let (o, r) = parse_repo(repo_url).ok_or("not a GitHub repository")?;
     let file = cache.join("repodoc").join(format!("{o}__{r}.releases.json").to_ascii_lowercase());
-    if let Some(list) = read_cache(&file).and_then(|d| serde_json::from_value::<Vec<Release>>(d).ok()) {
+    if let Some(list) = read_cache_age(&file, max_age).and_then(|d| serde_json::from_value::<Vec<Release>>(d).ok()) {
         return Ok(list);
     }
     let v = net::get_json(&format!("https://api.github.com/repos/{o}/{r}/releases?per_page=20"))?;
@@ -208,6 +217,25 @@ pub async fn mod_readme(app: AppHandle, repo_url: String) -> Result<String, Stri
 pub async fn mod_releases(app: AppHandle, repo_url: String) -> Result<Vec<Release>, String> {
     let cache = app.state::<crate::state::AppState>().cache_dir.clone();
     tauri::async_runtime::spawn_blocking(move || releases_for(&cache, &repo_url)).await.map_err(|e| e.to_string())?
+}
+
+/// News refresh: newest release per repository (at most 12 repositories per call, cache one hour, so the
+/// unauthenticated GitHub limit of 60 requests per hour is never in reach). A failing repository is skipped.
+#[tauri::command(async)]
+pub async fn news_releases(app: AppHandle, repo_urls: Vec<String>) -> Result<Vec<(String, Release)>, String> {
+    let cache = app.state::<crate::state::AppState>().cache_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        repo_urls
+            .into_iter()
+            .take(12)
+            .filter_map(|u| {
+                let r = releases_for_age(&cache, &u, 3600).ok()?.into_iter().next()?;
+                Some((u, r))
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

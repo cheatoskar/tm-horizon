@@ -43,7 +43,8 @@ pub fn family_games(f: &str) -> Vec<&'static str> {
 /// Family of a game id (`tmuf@copy` counts as forever).
 pub fn family_of(game: &str) -> Option<&'static str> {
     let g = game.split('@').next().unwrap_or(game);
-    FAMILIES.iter().copied().find(|f| family_games(f).contains(&g) || (*f == "maniaplanet" && g.starts_with("tm2")))
+    // "tm2-" with the dash: "tm2020" starts with "tm2" too and is its own family.
+    FAMILIES.iter().copied().find(|f| family_games(f).contains(&g) || (*f == "maniaplanet" && g.starts_with("tm2-")))
 }
 
 #[derive(Debug, Clone)]
@@ -1577,6 +1578,7 @@ mod tests {
     fn family_mapping() {
         assert_eq!(family_of("tmuf@copy"), Some("forever"));
         assert_eq!(family_of("tm2-canyon"), Some("maniaplanet"));
+        assert_eq!(family_of("tm2020"), Some("tm2020"));
         assert_eq!(family_of("tm-sunrise"), Some("tm-sunrise"));
         assert_eq!(family_of("tm-turbo"), None);
     }

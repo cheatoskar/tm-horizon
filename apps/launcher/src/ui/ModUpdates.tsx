@@ -36,7 +36,7 @@ export function useAutoUpdates() {
 }
 
 /** File-installed mods with update and undo. `game`: only this game's installs (game page), without the Horizon Host rows. */
-export function ModUpdates({ game }: { game?: string } = {}) {
+export function ModUpdates({ game, embedded }: { game?: string; embedded?: boolean } = {}) {
   const hub = useHubState();
   const t = useT();
   const [recs, setRecs] = useState<InstallRecord[] | null>(null);
@@ -66,8 +66,8 @@ export function ModUpdates({ game }: { game?: string } = {}) {
     check();
   };
   return (
-    <section className="panel mod-updates">
-      <SectionHead title={t('updates.title')} sub={t('updates.sub', { n: recs.length })} right={<>
+    <Wrap embedded={embedded}>
+      <Head embedded={embedded} title={t('updates.title')} sub={t('updates.sub', { n: recs.length })} right={<>
         <button className="btn ghost sm" onClick={check} disabled={checking}>{checking ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />} {t('updates.check')}</button>
         {due.length > 0 && <button className="btn primary sm" disabled={!!busy} onClick={async () => { for (const r of due) await run(r, 'update'); }}><ArrowUpCircle size={14} /> {t('updates.all', { n: due.length })}</button>}
       </>} />
@@ -100,6 +100,15 @@ export function ModUpdates({ game }: { game?: string } = {}) {
           );
         })}
       </div>
-    </section>
+    </Wrap>
   );
+}
+
+function Wrap({ embedded, children }: { embedded?: boolean; children: React.ReactNode }) {
+  return embedded ? <div className="mod-updates embedded">{children}</div> : <section className="panel mod-updates">{children}</section>;
+}
+function Head({ embedded, title, sub, right }: { embedded?: boolean; title: string; sub: string; right: React.ReactNode }) {
+  return embedded
+    ? <div className="mu-head"><h4 className="gm-sub" title={sub}>{title}</h4><div className="grow" />{right}</div>
+    : <SectionHead title={title} sub={sub} right={right} />;
 }

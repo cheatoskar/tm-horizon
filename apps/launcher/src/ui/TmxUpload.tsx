@@ -109,12 +109,11 @@ export function TmxUploadPanel() {
     <>
       <section className="panel">
         {shown.map((g) => (
-          <div className="setrow" key={g.game}>
+          <div className="setrow" key={g.game} title={t('tmxup.toggle')}>
             <div className="grow">
               <b>{name(g.game)}</b>
               <div className="dim small setnote">{g.site} · {g.source === 'mod' ? t('tmxup.srcMod') : t('tmxup.srcFolder')}</div>
             </div>
-            <span className="dim small">{t('tmxup.toggle')}</span>
             <Toggle on={g.enabled} label={t('tmxup.toggle') + ': ' + name(g.game)} onChange={() => toggle(g)} />
           </div>
         ))}

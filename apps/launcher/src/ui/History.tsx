@@ -8,7 +8,8 @@ import { backend, isNative } from '../data/backend';
 import { CATALOG } from '../data/hub';
 import { fmtDateTime, tp, tr, useT } from '../i18n';
 import { useHubState } from '../state';
-import { SectionHead } from './common';
+import { Modal } from './Modal';
+import { GpRow } from './GpRows';
 import '../styles-history.css';
 
 interface FileChange { path: string; before: string | null; after: string | null; size: number }
@@ -100,7 +101,7 @@ function Row({ c, onUndo, busy }: { c: ChangeView; onUndo: (c: ChangeView) => vo
 }
 
 /** The list for one game (or all games with `game` empty). */
-export function HistoryList({ game, limit = 6 }: { game?: string; limit?: number }) {
+export function HistoryList({ game, limit = 6, onAsk }: { game?: string; limit?: number; onAsk?: () => void }) {
   const t = useT();
   const hub = useHubState();
   const [list, setList] = useState<ChangeView[] | null>(null);
@@ -111,7 +112,7 @@ export function HistoryList({ game, limit = 6 }: { game?: string; limit?: number
   }, [game]);
   useEffect(() => { if (isNative) load(); }, [load]);
   if (!isNative) return null;
-  const undo = (c: ChangeView) => hub.setConfirm({
+  const undo = (c: ChangeView) => { onAsk?.(); hub.setConfirm({
     title: t('hist.confirmTitle'), ok: t('hist.undo'), cancel: t('common.cancel'),
     text: t('hist.confirmText', { what: changeText(c), n: c.files.length }),
     onOk: async () => {
@@ -124,7 +125,7 @@ export function HistoryList({ game, limit = 6 }: { game?: string; limit?: number
       setBusy(null);
       load();
     },
-  });
+  }); };
   if (!list) return <p className="dim small"><Loader2 size={14} className="spin" /></p>;
   if (!list.length) return <p className="dim small">{t('hist.empty')}</p>;
   const shown = all ? list : list.slice(0, limit);
@@ -136,14 +137,21 @@ export function HistoryList({ game, limit = 6 }: { game?: string; limit?: number
   );
 }
 
-/** Game page card. */
+/** Settings tab: one compact row; the list opens in a dialog (the dialog closes when an undo asks to confirm). */
 export function HistoryCard({ game }: { game: string }) {
   const t = useT();
+  const [open, setOpen] = useState(false);
   if (!isNative) return null;
   return (
-    <section className="panel" id="verlauf">
-      <SectionHead title={t('hist.title')} sub={t('hist.sub')} right={<HistoryIcon size={16} className="dim" />} />
-      <HistoryList game={game} />
-    </section>
+    <>
+      <GpRow icon={<HistoryIcon size={18} />} label={t('hist.title')} tip={t('hist.sub')}>
+        <button className="btn ghost sm" onClick={() => setOpen(true)}>{t('common.open')}</button>
+      </GpRow>
+      {open && (
+        <Modal wide title={t('hist.title')} onClose={() => setOpen(false)}>
+          <HistoryList game={game} limit={10} onAsk={() => setOpen(false)} />
+        </Modal>
+      )}
+    </>
   );
 }

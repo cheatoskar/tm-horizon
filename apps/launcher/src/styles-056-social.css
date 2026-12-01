@@ -1,0 +1,187 @@
+/* 0.5.6 look (docs/design/launcher-look-056.md): social pages. */
+
+/* ---------- Settings: left sub navigation, one section at a time ---------- */
+.set-layout { display: grid; grid-template-columns: 208px minmax(0, 860px); gap: 32px; align-items: start; }
+.set-nav { position: sticky; top: 0; display: flex; flex-direction: column; gap: 2px; padding-top: 2px; }
+.set-nav-item { position: relative; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: var(--dim); font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; transition: background 0.12s, color 0.12s; }
+.set-nav-item:hover { background: rgba(var(--tint), 0.05); color: var(--fg); }
+.set-nav-item.on { background: rgba(var(--tint), 0.08); color: var(--fg); }
+.set-nav-item.on::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 2px; background: var(--acc); }
+.set-nav-item svg { flex: none; }
+.set-nav-item:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.set-layout .settings-wrap { gap: 28px; min-width: 0; }
+.set-layout .settings-block { gap: 12px; }
+.set-layout .settings-block > .panel { margin: 0; }
+.set-layout .panel .setrow { min-height: 48px; padding: 12px 0; box-sizing: border-box; }
+.set-layout .panel .setrow:first-child { padding-top: 0; }
+.set-layout .panel .setrow:last-child { padding-bottom: 0; }
+.set-layout .settings-block > .panel + .panel, .set-layout .settings-block > section + section { margin-top: 0; }
+.set-layout .setrow .preset { height: 36px; }
+.set-layout .setrow .seg.small-seg { height: 36px; }
+.set-layout .setrow .btn, .set-layout .setrow .text-in, .set-layout .setrow select { height: 36px; box-sizing: border-box; }
+.set-layout .setrow .btn.icon.tiny { width: 36px; padding: 0; }
+.set-layout .set-url input.text-in { flex: 0 1 300px; min-width: 0; }
+.set-layout .set-scanned { margin: 0 0 8px; }
+.set-layout .setlist + .row-btns { margin-top: 14px; }
+@media (max-width: 900px) {
+  .set-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .set-nav { position: static; flex-direction: row; flex-wrap: wrap; }
+}
+.set-layout .hub-logins { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 460px; }
+.set-layout .hub-login-btn { height: 40px; font-size: 14px; border-radius: 10px; }
+.set-layout .hub-login-btn svg { width: 18px; height: 18px; }
+.set-layout .section-head { margin-bottom: 8px; }
+.set-layout .section-head h2 { font-family: inherit; font-size: 15px; font-weight: 700; }
+.set-layout .panel .setlist { margin-top: 4px; }
+.set-layout .cb-settings { display: flex; flex-direction: column; gap: 10px; }
+.set-layout .cb-settings p { margin: 0; }
+
+/* ---------- Servers: tabs under the page head ---------- */
+.srv-tabs { margin: 0 0 20px; padding: 0; }
+.srv-events-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+.srv-events-head .btn { height: var(--ctl-h-sm); }
+.srv-page .srv-toolbar { gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+.srv-page .srv-toolbar .search { flex: 0 1 320px; min-width: 220px; }
+.srv-page .srv-toolbar .chips { gap: 6px; }
+.srv-page .fchip { border-radius: 10px; }
+.srv-page .srv-toolbar > .btn { margin-left: auto; }
+/* Notes under the toolbar: plain dim lines, not boxes. */
+.srv-page .notice.slim { margin: 0 0 12px; padding: 0; background: none; border: 0; color: var(--dim); }
+.srv-page .notice.slim > svg { color: var(--dim); width: 15px; height: 15px; }
+.srv-page .live-masters { margin: 0 0 14px; color: var(--dim); }
+.srv-page .live-servers { margin: 20px 0 24px; }
+.srv-page .live-servers .section-head { margin-bottom: 10px; }
+.srv-page .live-servers .section-head h2 { font-family: inherit; font-size: 15px; font-weight: 700; }
+/* Join: a soft accent button, one orange block per row is too loud in a list of 100. */
+.srv-page .table .btn.primary.sm { background: rgba(var(--acc-rgb), 0.14); color: var(--acc-2); border-color: rgba(var(--acc-rgb), 0.35); box-shadow: none; }
+.srv-page .table .btn.primary.sm:hover:not(:disabled) { background: rgba(var(--acc-rgb), 0.24); }
+.srv-page .table .btn.primary.sm:disabled { opacity: 0.45; }
+.srv-page .hs-head { margin-bottom: 4px; }
+
+/* ---------- Community ---------- */
+.comm-page .toolbar { flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
+.comm-page .toolbar .search { flex: 1 1 320px; max-width: 420px; }
+.comm-page .toolbar .chips { flex: 1 1 100%; order: 3; gap: 6px; }
+.comm-page .fchip { border-radius: 10px; }
+.comm-page .chips.sub-chips { margin: 0 0 14px; gap: 6px; }
+.comm-page .comm-grid { gap: 14px; margin-top: 20px; }
+.comm-page .comm { padding: 18px 20px; border-radius: 16px; background: rgba(var(--c-20-24-33), 0.6); border-color: rgba(var(--tint), 0.07); }
+.comm-page .comm:hover { transform: none; border-color: var(--line-2); }
+.comm-page .show-more { display: flex; margin: 20px auto 0; }
+.comm-page .foot-note { margin-top: 24px; }
+
+/* ---------- Mods ---------- */
+.mods-layout { grid-template-columns: 224px minmax(0, 1fr); gap: 24px; }
+.mods-layout .facets { gap: 0; padding: 8px 16px; border-radius: 18px; background: rgba(var(--c-20-24-33), 0.6); border-color: rgba(var(--tint), 0.07); }
+.mods-layout .facet { padding: 8px 0; border-top: 1px solid var(--line); }
+.mods-layout .facet:first-child { border-top: 0; }
+.facet-head { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
+.facet-head h4 { margin: 0; flex: 1; text-align: left; }
+.facet-chev { color: var(--dim); transition: transform 0.15s; }
+.facet.folded .facet-chev { transform: rotate(-90deg); }
+.mods-layout .facet-row { padding: 6px 6px; }
+.mods-layout .facets > .linkish { align-self: flex-start; margin: 4px 0 8px; }
+/* Source tabs under the toolbar: a flat tab bar like the game page, not a second segmented control. */
+.mods-main .view-seg { display: flex; flex-wrap: wrap; align-self: stretch; gap: 2px; margin: 0 0 16px; padding: 0; border: 0; border-bottom: 1px solid var(--line-2); border-radius: 0; background: none; }
+.mods-main .view-seg > button { position: relative; height: 42px; padding: 0 14px; border: 0; border-radius: 0; background: none; color: var(--dim); font-size: 14px; font-weight: 600; }
+.mods-main .view-seg > button:hover { color: var(--fg); background: none; }
+.mods-main .view-seg > button.on { color: var(--fg); background: none; box-shadow: none; }
+.mods-main .view-seg > button.on::after { content: ''; position: absolute; left: 10px; right: 10px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--acc); }
+.mods-main .toolbar { margin-bottom: 14px; }
+.mods-main .coll-row { margin-bottom: 14px; gap: 8px; }
+.mods-main .coll-chip { height: 32px; border-radius: 10px; }
+.mods-main .coll-chip.on { border-color: var(--line-2); box-shadow: inset 0 0 0 1px var(--fg-2); }
+.mods-main .modcard { border-radius: 16px; padding: 16px 20px 16px 16px; }
+.mods-main .modcard:hover { box-shadow: none; }
+.mods-main .modcard-stats { min-width: 150px; gap: 10px; }
+.mods-main .modcard-stats .btn { height: 36px; }
+.mods-main .modcard-stats .stat-lines { gap: 4px; }
+
+/* Mod page: no second title banner under the head, features as plain rows (no cards in a card). */
+.detail .detail-head { gap: 24px; padding: 22px 24px; border-radius: 18px; }
+.detail .detail-head .mod-icon { flex: none; }
+.detail .sc-hero { min-height: 150px; }
+.detail .sc-hero h1, .detail .sc-hero p { display: none; }
+.detail .sc-features { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 20px 28px; }
+.detail .sc-feature { border: 0; background: none; padding: 0; display: grid; grid-template-columns: 36px minmax(0, 1fr); column-gap: 14px; }
+.detail .sc-feature .sc-ico { grid-row: span 2; }
+.detail .sc-feature b { margin: 0 0 2px; }
+.detail .detail-tabs .tabs { border-radius: 12px; }
+.mods-layout.single { grid-template-columns: minmax(0, 1fr); }
+.mods-main .mod-updates, .mods-main > .panel { margin-bottom: 18px; }
+.mods-main .mod-updates .pd-mod { border: 0; border-radius: 0; background: none; padding: 10px 0; border-top: 1px solid var(--line); }
+.mods-main .mod-updates .pd-mods { display: flex; flex-direction: column; gap: 0; }
+.mods-main .mod-updates .pd-mod .btn { height: 32px; }
+/* The mod page head is a flex row (the map page's grid of the same class name must not apply). */
+.detail-head.md-hero { display: flex; }
+.detail .sc-hero:not(.has-img) { display: none; }
+.detail .sc-feature { align-content: start; align-items: start; grid-template-rows: auto 1fr; }
+.detail .sc-feature .sc-ico { align-self: start; grid-row: 1 / span 2; }
+.detail .sc-feature b, .detail .sc-feature p { grid-column: 2; }
+.set-layout .setlist li { padding: 8px 0; font-size: 13px; }
+.set-layout .setlist .mono { font-weight: 500; color: var(--fg-2); }
+@media (min-width: 1700px) { .set-layout { grid-template-columns: 208px minmax(0, 960px); } }
+.srv-page .show-more { display: flex; margin: 20px auto 0; }
+
+/* Roomier and calmer (owner pass): bigger titles, more air, fewer dim lines. */
+.set-layout { gap: 40px; }
+.set-layout .settings-wrap { gap: 36px; }
+.set-layout .settings-block { gap: 14px; }
+.set-layout .settings-block > h2 { font-size: 12.5px; padding-left: 4px; }
+.set-layout .panel { padding: 8px 26px; border-radius: 20px; }
+.set-layout .panel .setrow { min-height: 64px; padding: 14px 0; gap: 16px; }
+.set-layout .panel .setrow:first-child, .set-layout .panel .setrow:last-child { padding-top: 14px; padding-bottom: 14px; }
+.set-layout .setrow .grow > b { font-size: 15px; font-weight: 600; }
+.set-layout .setrow .setnote { font-size: 13px; color: var(--dim); }
+.set-layout .setrow > svg { width: 20px; height: 20px; }
+.set-layout .panel > .section-head { padding-top: 14px; }
+.set-layout .panel .setlist li { padding: 12px 0; }
+.set-nav-item { height: 44px; font-size: 15px; }
+.srv-page .toolbar { margin-bottom: 20px; }
+.srv-page .table .tr { min-height: 56px; }
+.srv-tabs { margin-bottom: 28px; }
+.srv-page .live-servers { margin: 28px 0 32px; }
+.mods-layout { gap: 32px; }
+.mods-main .toolbar { margin-bottom: 20px; }
+.mods-main .coll-row { margin-bottom: 20px; }
+.mods-main .view-seg { margin-bottom: 24px; }
+.mods-main .modlist { gap: 16px; }
+.mods-main .modcard { padding: 20px 24px 20px 20px; gap: 22px; }
+.mods-layout .facets { padding: 12px 20px; }
+.mods-layout .facet { padding: 12px 0; }
+.mods-layout .facet-row { padding: 8px 6px; font-size: 14px; }
+.comm-page .comm-grid { gap: 18px; }
+.detail .detail-head { padding: 28px 30px; margin-bottom: 24px; }
+
+/* Mods list (owner round): simple cards, name / author / short text / up to 3 chips / one button. */
+.mods-main .modlist { gap: 20px; }
+.mods-main .modlist:not(.as-list) > .modcard { padding: 24px 26px 24px 22px; gap: 24px; }
+.mods-main .modlist:not(.as-list) .modcard-text { gap: 8px; }
+.mods-main .modlist:not(.as-list) .modcard-text p { -webkit-line-clamp: 2; line-clamp: 2; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
+.mods-main .modcard-title .src-badge, .mods-main .modcard-title .pill { display: none; }
+.mods-main .modlist:not(.as-list) .modcard-tags { margin-top: 4px; }
+.mods-main .modcard-tags .mc-cats, .mods-main .modcard-tags .mc-games { display: contents; }
+.mods-main .modlist:not(.as-list) .mc-cats > :nth-child(n+4), .mods-main .modlist:not(.as-list) .modcard-tags > :nth-child(n+3) { display: none; }
+.mods-main .modcard-stats .stat-lines, .mods-main .modcard-stats .upd { display: none; }
+.mods-main .modcard .catalog-btns > .btn:nth-child(n+2) { display: none; }
+.mods-main .modcard-stats { min-width: 130px; justify-content: center; }
+.mods-main .show-more { margin: 28px auto 12px; min-width: 200px; }
+.mods-main .modlist.as-list { gap: 10px; }
+.mods-main .modlist.as-list > .modcard { padding: 12px 18px; }
+.mods-main .modcard-text > div.dim.small, .mods-main .modcard-tags > .dim.small { display: none; }
+/* List rows: a real column grid, so category badges and game badges start at the same x in every row.
+   The last column has a fixed width; with "auto" it follows each row's button and shifts everything left of it. */
+.mods-main .modlist.as-list > .modcard { grid-template-columns: 40px minmax(0, 1.2fr) minmax(0, 1.3fr) 150px; gap: 18px; }
+.mods-main .modlist.as-list .modcard-tags { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); column-gap: 16px; align-items: center; }
+.mods-main .modlist.as-list .modcard-tags .mc-cats, .mods-main .modlist.as-list .modcard-tags .mc-games { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; flex-wrap: nowrap; }
+.mods-main .modlist.as-list .modcard-tags .mc-games { grid-column: 2; }
+.mods-main .modlist.as-list .modcard-tags .mc-games > :nth-child(n+3) { display: none; }
+.mods-main .modlist.as-list .modcard-tags > :not(.mc-cats):not(.mc-games) { display: none; }
+@media (max-width: 1500px) {
+  .mods-main .modlist.as-list .modcard-tags .mc-cats > :nth-child(n+3) { display: none; }
+}
+@media (max-width: 1300px) {
+  .mods-main .modlist.as-list > .modcard { grid-template-columns: 40px minmax(0, 1.5fr) minmax(0, 1fr) 140px; gap: 14px; }
+  .mods-main .modlist.as-list .modcard-tags { grid-template-columns: minmax(0, 1fr); }
+  .mods-main .modlist.as-list .modcard-tags .mc-games { display: none; }
+}

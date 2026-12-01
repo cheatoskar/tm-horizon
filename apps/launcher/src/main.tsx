@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import '@fontsource-variable/inter';
 import '@fontsource/barlow-semi-condensed/600.css';
 import '@fontsource/barlow-semi-condensed/700.css';
+import '@fontsource/barlow-condensed/800-italic.css'; // section headings (bundled, no network)
 import '@tm-hub/shared/tokens.css';
 import './styles.css';
 import './styles-live.css';
@@ -22,7 +23,13 @@ import './styles-fix2.css';
 import './styles-hosting.css';
 import './styles-rc4.css';
 import './styles-perf.css';
-import './styles-controls.css'; // one control height per toolbar, last
+import './styles-glass.css';
+import './styles-056-game.css';
+import './styles-056-pages.css';
+import './styles-056-social.css';
+import './styles-checkbox.css';
+import './styles-controls.css'; // one control height per toolbar
+import './styles-rework.css'; // launcher rework r1 (section headings, settings rows, news, game page), last
 import { backend } from './data/backend';
 import { HubProvider } from './state';
 import { I18nProvider, initLang, tr } from './i18n';

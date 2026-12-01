@@ -1,14 +1,15 @@
 // Performance panel of a game page: Windows per-exe settings and the game's graphics config, the
 // benchmark hand-over to Horizon Host, the replay archive and "Record start".
 // Rust side: optimize.rs, syscfg.rs, perfbench.rs, replayarchive.rs, startwatch.rs. Docs: docs/optimize.md.
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { FolderOpen, Gauge, Loader2, Play, RotateCcw, Search, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { Archive, FolderOpen, Gauge, Image as ImageIcon, Loader2, Monitor, Play, RotateCcw, Rocket, Search, ShieldCheck, Sparkles, Timer, X, Zap } from 'lucide-react';
 import { backend, isNative } from '../data/backend';
 import { tr, useT } from '../i18n';
 import { Modal } from './Modal';
 import { loadPref, savePref, useHubState } from '../state';
-import { SectionHead, Toggle } from './common';
+import { Toggle } from './common';
+import { GpActions, GpRow, GpSelect } from './GpRows';
 
 interface Change { kind: string; name: string; old: string | null; new: string | null }
 interface OptState { supported: boolean; reason: string | null; exe: string | null; fso: boolean; dpi: boolean; gpu: boolean; canUndo: boolean }
@@ -35,34 +36,28 @@ const pct = (n: number | null) => (n == null ? '' : (n > 0 ? '+' : '') + n.toFix
 const num = (s: string, d: number) => { const n = parseInt(s, 10); return Number.isFinite(n) && n >= 0 ? n : d; };
 
 function Msg({ text, bad }: { text: string; bad?: boolean }) {
-  return text ? <p className={'small' + (bad ? ' warn' : ' dim')}>{text}</p> : null;
+  return text ? <p className={'small perf-msg' + (bad ? ' warn' : ' dim')}>{text}</p> : null;
 }
 
 function Busy({ on }: { on: boolean }) {
   return on ? <Loader2 size={14} className="spin" /> : null;
 }
 
-/** One block of a tab: a small head (title, badge) and its rows. Styles: styles-perf.css. */
-function Block({ title, badge, children }: { title: string; badge?: ReactNode; children: ReactNode }) {
-  return <div className="perf-block"><div className="perf-head"><h3>{title}</h3>{badge}</div>{children}</div>;
-}
-
-/** A labelled option: text on the left (with an optional dim line), its control on the right. */
-function Opt({ label, note, tip, children }: { label?: ReactNode; note?: ReactNode; tip?: string; children?: ReactNode }) {
+/** One section of the Performance tab: title (and badge), one dim line, then its rows. Styles: styles-056-game.css. */
+function Block({ title, sub, tip, badge, children }: { title: string; sub?: ReactNode; tip?: string; badge?: ReactNode; children: ReactNode }) {
   return (
-    <div className="perf-opt" title={tip}>
-      <div className="perf-opt-text">{label && <span className="perf-label">{label}</span>}{note && <span className="dim small">{note}</span>}</div>
-      {children}
+    <div className="perf-sec">
+      <div className="perf-sec-head" title={tip}><h3>{title}</h3>{badge}</div>
+      {sub && <p className="perf-sec-sub dim small">{sub}</p>}
+      <div className="perf-rows">{children}</div>
     </div>
   );
 }
 
-/** A row of buttons (and inputs) with one control height (styles-controls.css `ctl-bar sm`). */
-function Actions({ children }: { children: ReactNode }) {
-  return <div className="ctl-bar sm perf-actions">{children}</div>;
-}
+const Opt = GpRow;
+const Actions = GpActions;
 
-const Experimental = ({ tip }: { tip: string }) => <span className="pill tiny muted" title={tip}>{tr('perf.badge.experimental')}</span>;
+const Experimental = ({ tip }: { tip: string }) => <span className="pill tiny muted perf-badge" title={tip}>{tr('perf.badge.experimental')}</span>;
 
 // ------------------------------------------------------------------ Optimize
 
@@ -100,21 +95,21 @@ function Optimize({ game }: { game: string }) {
     <Opt label={t('perf.' + k)} tip={t('perf.' + k + '.tip')}><Toggle on={want[k]} label={t('perf.' + k)} title={t('perf.' + k + '.tip')} onChange={() => setWant({ ...want, [k]: !want[k] })} /></Opt>
   );
   return (
-    <Block title={t('perf.win.title')}>
+    <Block title={t('gp.perf.win')} tip={t('perf.win.title')}>
       {!st.supported ? <p className="dim small">{st.reason}</p> : (
         <>
           {sw('fso')}
           {sw('dpi')}
           {sw('gpu')}
           <Actions>
-            <button className={'btn sm ' + (dirty ? 'primary' : 'ghost')} disabled={!dirty} onClick={plan}>{t('perf.apply')}</button>
             <button className="btn ghost sm" disabled={!st.canUndo} onClick={undo}><RotateCcw size={14} /> {t('perf.undo')}</button>
+            <button className={'btn sm ' + (dirty ? 'primary' : 'ghost')} disabled={!dirty} onClick={plan}>{t('perf.apply')}</button>
           </Actions>
         </>
       )}
       <Msg text={msg} bad={bad} />
       {ask && (
-        <Modal title={t('perf.confirm')} onClose={() => setAsk(null)} actions={<><button className="btn ghost" onClick={() => setAsk(null)}>{t('common.cancel')}</button><button className="btn" onClick={apply}>{t('perf.apply')}</button></>}>
+        <Modal title={t('perf.confirm')} onClose={() => setAsk(null)} actions={<><button className="btn ghost" onClick={() => setAsk(null)}>{t('common.cancel')}</button><button className="btn primary" onClick={apply}>{t('perf.apply')}</button></>}>
           <p className="small dim">{st.exe}</p>
           {ask.map((c) => (
             <div key={c.kind} className="small">
@@ -160,36 +155,31 @@ function GameConfig({ game }: { game: string }) {
   const undo = async () => {
     try { await invoke('syscfg_undo', { gameId: game }); setMsg(t('perf.undone')); await load(); } catch (e) { setMsg(String(e)); }
   };
-  if (err) return <Block title={t('perf.cfg.title')}><p className="dim small">{err}</p></Block>;
+  if (err) return <Block title={t('gp.perf.gfx')}><p className="dim small">{err}</p></Block>;
   if (!st || !edit) return null;
   const d = st.display;
   const tex = ['perf.tex.0', 'perf.tex.1', 'perf.tex.2', 'perf.tex.3'];
   const sh = ['perf.sh.0', 'perf.sh.1', 'perf.sh.2', 'perf.sh.3', 'perf.sh.4', 'perf.sh.5'];
   const dirty = edit.fullscreen !== d.fullscreen || edit.vsync !== d.vsync || edit.antialiasing !== d.antialiasing;
   return (
-    <Block title={t('perf.cfg.title')} badge={st.writable && <Experimental tip={t('perf.cfg.untested')} />}>
-      <p className="dim small">
-        {d.width} x {d.height}, {d.fullscreen ? t('perf.cfg.full') : t('perf.cfg.window')}, V-Sync {d.vsync ? t('perf.on') : t('perf.off')}, {t('perf.cfg.aa')}: {aaLabel(AA[d.antialiasing] ?? String(d.antialiasing))}
-        {d.textures != null && <>, {t('perf.cfg.textures')}: {t(tex[d.textures] ?? 'perf.tex.0')}</>}
-        {d.shadows != null && <>, {t('perf.cfg.shadows')}: {t(sh[d.shadows] ?? 'perf.sh.0')}</>}
-      </p>
-      {st.tips.length > 0 && <ul className="perf-tips small">{st.tips.map((x) => <li key={x}>{t('perf.tip.' + x)}</li>)}</ul>}
+    <Block title={t('gp.perf.gfx')} badge={st.writable && <Experimental tip={t('perf.cfg.untested')} />}
+      sub={[`${d.width} \u00d7 ${d.height}`, d.textures != null ? `${t('perf.cfg.textures')}: ${t(tex[d.textures] ?? 'perf.tex.0')}` : '', d.shadows != null ? `${t('perf.cfg.shadows')}: ${t(sh[d.shadows] ?? 'perf.sh.0')}` : ''].filter(Boolean).join(' \u00b7 ')}>
       {st.writable ? (
         <>
-          <Opt label={t('perf.cfg.fullscreen')}><Toggle on={edit.fullscreen} label={t('perf.cfg.fullscreen')} onChange={() => setEdit({ ...edit, fullscreen: !edit.fullscreen })} /></Opt>
-          <Opt label="V-Sync"><Toggle on={edit.vsync} label="V-Sync" onChange={() => setEdit({ ...edit, vsync: !edit.vsync })} /></Opt>
-          <Opt label={t('perf.cfg.aa')}>
-            <select className="text-in" value={edit.antialiasing} aria-label={t('perf.cfg.aa')} onChange={(e) => setEdit({ ...edit, antialiasing: Number(e.target.value) })}>{AA.map((a, i) => <option key={a} value={i}>{aaLabel(a)}</option>)}</select>
+          <Opt label={t('perf.cfg.fullscreen')} tip={st.tips.includes('fullscreen') ? t('perf.tip.fullscreen') : undefined}><Toggle on={edit.fullscreen} label={t('perf.cfg.fullscreen')} onChange={() => setEdit({ ...edit, fullscreen: !edit.fullscreen })} /></Opt>
+          <Opt label="V-Sync" tip={st.tips.includes('vsync') ? t('perf.tip.vsync') : undefined}><Toggle on={edit.vsync} label="V-Sync" onChange={() => setEdit({ ...edit, vsync: !edit.vsync })} /></Opt>
+          <Opt label={t('perf.cfg.aa')} tip={st.tips.includes('aa') ? t('perf.tip.aa') : undefined}>
+            <GpSelect value={edit.antialiasing} label={t('perf.cfg.aa')} onChange={(v) => setEdit({ ...edit, antialiasing: Number(v) })} options={AA.map((a, i) => ({ value: i, label: aaLabel(a) }))} />
           </Opt>
           <Actions>
-            <button className={'btn sm ' + (dirty ? 'primary' : 'ghost')} disabled={!dirty} onClick={plan}>{t('perf.apply')}</button>
             <button className="btn ghost sm" disabled={!st.canUndo} onClick={undo}><RotateCcw size={14} /> {t('perf.undo')}</button>
+            <button className={'btn sm ' + (dirty ? 'primary' : 'ghost')} disabled={!dirty} onClick={plan}>{t('perf.apply')}</button>
           </Actions>
         </>
       ) : <p className="dim small">{t('perf.cfg.readOnly')}</p>}
       <Msg text={msg} />
       {ask && (
-        <Modal title={t('perf.confirm')} onClose={() => setAsk(null)} actions={<><button className="btn ghost" onClick={() => setAsk(null)}>{t('common.cancel')}</button><button className="btn" onClick={apply}>{t('perf.apply')}</button></>}>
+        <Modal title={t('perf.confirm')} onClose={() => setAsk(null)} actions={<><button className="btn ghost" onClick={() => setAsk(null)}>{t('common.cancel')}</button><button className="btn primary" onClick={apply}>{t('perf.apply')}</button></>}>
           <p className="small dim">{st.path}</p>
           {ask.map((x) => <div key={x.field} className="small"><b>{t('perf.field.' + x.field)}</b>: {x.old} &rarr; {x.new}</div>)}
           <p className="small dim">{t('perf.cfg.backup')}</p>
@@ -241,26 +231,24 @@ export function GpuSyncTip({ game }: { game: string }) {
   const openLauncher = () => invoke('gpusync_open_launcher', { gameId: game }).catch((e) => hub.toast({ ok: false, message: String(e) }));
   const hide = () => { savePref('tmhub.syncTipHidden.' + game, '1'); setHidden(true); };
   return (
-    <section className="panel suggest-card sync-tip">
-      <div className="tool-card sg-row" title={t('v052.syncTip.tip')}>
-        <Gauge size={18} />
-        <div className="grow">
-          <b>{t('v052.syncTip.title')}</b>
-          <div className="dim small">{t('v052.syncTip.text')} {t('v052.syncTip.tip')}</div>
-          {!st.writable && <div className="dim small">{t('v052.syncTip.where')}</div>}
-        </div>
-        {st.writable
-          ? <button className="btn primary sm" disabled={busy} onClick={set} title={t('v052.syncTip.tip')}>{busy ? <Busy on /> : null} {t('v052.syncTip.set')}</button>
-          : st.launcher && <button className="btn ghost sm" onClick={openLauncher}>{t('v052.sync.openLauncher')}</button>}
-        <button className="bbtn sm" aria-label={t('v052.syncTip.later')} title={t('v052.syncTip.later')} onClick={hide}><X size={14} /></button>
+    <div className="gp-tip" title={t('v052.syncTip.text')}>
+      <Gauge size={18} />
+      <div className="gp-tip-text">
+        <b>{t('v052.syncTip.title')}</b>
+        <span className="dim small">{st.writable ? t('v052.syncTip.tip') : t('v052.syncTip.where')}</span>
       </div>
-    </section>
+      {st.writable
+        ? <button className="btn primary sm" disabled={busy} onClick={set} title={t('v052.syncTip.tip')}>{busy ? <Busy on /> : null} {t('v052.syncTip.set')}</button>
+        : st.launcher && <button className="btn ghost sm" onClick={openLauncher}>{t('v052.sync.openLauncher')}</button>}
+      <button className="bbtn sm" aria-label={t('v052.syncTip.later')} title={t('v052.syncTip.later')} onClick={hide}><X size={14} /></button>
+    </div>
   );
 }
 
 /** The game's "Cpu/Gpu synchro" (GpuSync in Default.SystemConfig.Gbx). Backend: syscfg.rs gpusync_*. */
 function GpuSync({ game }: { game: string }) {
   const t = useT();
+  const hub = useHubState();
   const [st, setSt] = useState<SyncState | null>(null);
   const [want, setWant] = useState<number | null>(null);
   const [ask, setAsk] = useState(false);
@@ -277,7 +265,14 @@ function GpuSync({ game }: { game: string }) {
     window.addEventListener(SYNC_EVENT, on);
     return () => window.removeEventListener(SYNC_EVENT, on);
   }, [load]);
-  const fail = (e: unknown) => { const s = String(e); setBad(true); setMsg(s === 'notWritable' ? t('v052.sync.notWritable') : s); };
+  const fail = (e: unknown) => {
+    const s = String(e);
+    const text = s === 'notWritable' ? t('v052.sync.notWritable') : /close the game first/i.test(s) ? t('hcs.running') : s;
+    setBad(true);
+    setMsg(text);
+    setWant(st?.value ?? null);
+    hub.toast({ ok: false, message: text });
+  };
   const apply = async () => {
     setAsk(false);
     try { await invoke('gpusync_apply', { gameId: game, value: want }); setBad(false); setMsg(t('perf.done')); await load(); syncChanged(); } catch (e) { fail(e); }
@@ -286,27 +281,28 @@ function GpuSync({ game }: { game: string }) {
     try { await invoke('syscfg_undo', { gameId: game }); setBad(false); setMsg(t('perf.undone')); await load(); syncChanged(); } catch (e) { fail(e); }
   };
   const openLauncher = () => invoke('gpusync_open_launcher', { gameId: game }).catch(fail);
-  if (!st?.supported) return null;
+  if (!st?.supported) return <Block title={t('gp.perf.sync')}><p className="dim small">{t('gp.perf.none')}</p></Block>;
   const forever = game === 'tmnf' || game === 'tmuf';
   return (
-    <Block title={t('v052.sync.title')} badge={st.writable && <Experimental tip={t('perf.cfg.untested')} />}>
+    <Block title={t('gp.perf.sync')} tip={t('gp.perf.sync.sub')} badge={st.writable && <Experimental tip={t('perf.cfg.untested')} />}>
       {st.value == null ? <p className="dim small">{st.reason}</p> : st.writable ? (
-        <Actions>
-          <select className="text-in" value={want ?? st.value} onChange={(e) => setWant(Number(e.target.value))} aria-label={t('v052.sync.title')} title={t('v052.sync.tip')}>
-            {SYNC.map((_, v) => <option key={v} value={v}>{syncName(v)}</option>)}
-          </select>
-          <button className={'btn sm ' + (want !== st.value ? 'primary' : 'ghost')} disabled={want === st.value} onClick={() => setAsk(true)}>{t('perf.apply')}</button>
-          <button className="btn ghost sm" disabled={!st.canUndo} onClick={undo} title={t('perf.undo')}><RotateCcw size={14} /> {t('perf.undo')}</button>
-        </Actions>
+        <>
+          <Opt label={t('v052.sync.title')} tip={t('v052.sync.tip') + (forever ? ' ' + t('v052.sync.shared') : '')}>
+            <GpSelect value={want ?? st.value} label={t('v052.sync.title')} title={t('v052.sync.tip')} onChange={(v) => setWant(Number(v))} options={SYNC.map((_, v) => ({ value: v, label: syncName(v) }))} />
+          </Opt>
+          <Actions>
+            <button className="btn ghost sm" disabled={!st.canUndo} onClick={undo}><RotateCcw size={14} /> {t('perf.undo')}</button>
+            <button className={'btn sm ' + (want !== st.value ? 'primary' : 'ghost')} disabled={want === st.value} onClick={() => setAsk(true)}>{t('perf.apply')}</button>
+          </Actions>
+        </>
       ) : (
-        <Opt label={syncName(st.value)} note={t('v052.sync.readOnly')}>
+        <Opt label={syncName(st.value)} note={t('v052.sync.readOnly')} tip={t('v052.sync.tip')}>
           {st.launcher && <button className="btn ghost sm" onClick={openLauncher}>{t('v052.sync.openLauncher')}</button>}
         </Opt>
       )}
-      <p className="dim small">{t('v052.sync.tip')}{forever ? ' ' + t('v052.sync.shared') : ''}</p>
       <Msg text={msg} bad={bad} />
       {ask && want != null && st.value != null && (
-        <Modal title={t('perf.confirm')} onClose={() => setAsk(false)} actions={<><button className="btn ghost" onClick={() => setAsk(false)}>{t('common.cancel')}</button><button className="btn" onClick={apply}>{t('perf.apply')}</button></>}>
+        <Modal title={t('perf.confirm')} onClose={() => setAsk(false)} actions={<><button className="btn ghost" onClick={() => setAsk(false)}>{t('common.cancel')}</button><button className="btn primary" onClick={apply}>{t('perf.apply')}</button></>}>
           <p className="small dim">{st.path}</p>
           <div className="small"><b>{t('v052.sync.title')}</b>: {syncName(st.value)} &rarr; {syncName(want)}</div>
           <p className="small dim">{t('perf.cfg.backup')}</p>
@@ -386,30 +382,23 @@ function Dxvk({ game }: { game: string }) {
   };
   if (!st) return null;
   return (
-    <Block title={t('perf.dxvk.title')} badge={<Experimental tip={t('perf.dxvk.untested')} />}>
+    <Block title={t('gp.perf.dxvk')} tip={t('perf.dxvk.note')} badge={<Experimental tip={t('perf.dxvk.untested')} />}>
       {!st.supported ? <p className="dim small">{t('perf.dxvk.err.' + (st.reason ?? 'unsupported'))}</p> : st.status === 'foreign' ? (
         <p className="small warn">{t('perf.dxvk.err.foreignDll')}</p>
       ) : (
-        <>
-          <Opt note={t('perf.dxvk.note')}>
-            <Busy on={busy} />
-            {st.admin
-              ? <span className={'pill tiny' + (st.status === 'on' ? ' ok-pill' : ' muted')}>{st.status === 'on' ? t('perf.on') : t('perf.off')}</span>
-              : <Toggle on={st.status === 'on'} busy={busy} label="DXVK (Vulkan)" onChange={() => toggle(st.status !== 'on')} />}
-          </Opt>
-          {st.admin && (
-            <>
-              <p className="dim small">{t('v052.dxvk.adminNote')}</p>
-              <Actions>
+        <Opt label={t('perf.dxvk.title')} tip={st.admin ? t('v052.dxvk.adminNote') : t('perf.dxvk.note')}>
+          <Busy on={busy} />
+          {st.admin
+            ? <>
+                <span className={'pill tiny perf-state' + (st.status === 'on' ? ' ok-pill' : ' muted')}>{st.status === 'on' ? t('perf.on') : t('perf.off')}</span>
                 <button className="btn ghost sm" disabled={busy} onClick={() => toggle(st.status !== 'on')}><ShieldCheck size={14} /> {st.status === 'on' ? t('v052.dxvk.adminOff') : t('v052.dxvk.admin')}</button>
-              </Actions>
-            </>
-          )}
-        </>
+              </>
+            : <Toggle on={st.status === 'on'} busy={busy} label="DXVK (Vulkan)" onChange={() => toggle(st.status !== 'on')} />}
+        </Opt>
       )}
       <Msg text={msg} bad={bad} />
       {ask && (
-        <Modal title={t('perf.confirm')} onClose={() => setAsk(null)} actions={<><button className="btn ghost" onClick={() => setAsk(null)}>{t('common.cancel')}</button><button className="btn" onClick={apply}>{ask.admin ? <><ShieldCheck size={14} /> {t('v052.dxvk.admin')}</> : t('perf.dxvk.write')}</button></>}>
+        <Modal title={t('perf.confirm')} onClose={() => setAsk(null)} actions={<><button className="btn ghost" onClick={() => setAsk(null)}>{t('common.cancel')}</button><button className="btn primary" onClick={apply}>{ask.admin ? <><ShieldCheck size={14} /> {t('v052.dxvk.admin')}</> : t('perf.dxvk.write')}</button></>}>
           <p className="small dim">{ask.dir}</p>
           <ul className="small">{ask.files.map((f) => <li key={f}><code>{f}</code></li>)}</ul>
           <p className="small dim">{ask.cached ? t('perf.dxvk.cached', { v: ask.version }) : t('perf.dxvk.download', { v: ask.version })}</p>
@@ -450,26 +439,24 @@ function Bench({ game, profile }: { game: string; profile?: string }) {
   };
   const folder = () => invoke('bench_open_folder', { gameId: game }).catch(() => undefined);
   return (
-    <Block title={t('perf.bench.title')}>
+    <Block title={t('gp.perf.bench')} tip={t('gp.perf.bench.sub')}>
       {!st.available && <p className="dim small">{t('perf.bench.needHost')}</p>}
-      <Actions>
-        <select className="text-in" value={mode} onChange={(e) => setMode(e.target.value as 'map' | 'replay')} disabled={!st.available}>
-          <option value="map">{t('perf.bench.map')}</option>
-          <option value="replay">{t('perf.bench.replay')}</option>
-        </select>
+      <Opt label={t('gp.perf.bench.source')} note={mode === 'map' && map ? <span className="ellip perf-path" title={map}>{map}</span> : undefined} tip={t('perf.bench.tip')}>
+        <GpSelect value={mode} label={t('perf.bench.map')} disabled={!st.available} onChange={(v) => setMode(v as 'map' | 'replay')} options={[{ value: 'map', label: t('perf.bench.map') }, { value: 'replay', label: t('perf.bench.replay') }]} />
         {mode === 'map' && <button className="btn ghost sm" disabled={!st.available} onClick={pick}>{t('perf.bench.pick')}</button>}
-        <input className="text-in" type="text" value={label} maxLength={40} onChange={(e) => setLabel(e.target.value)} disabled={!st.available} aria-label={t('perf.bench.label')} placeholder={t('perf.bench.label')} />
-        <input className="text-in" type="number" min={1} max={10} value={runs} onChange={(e) => setRuns(e.target.value)} disabled={!st.available} style={{ width: 64 }} title={t('perf.bench.runs')} />
+      </Opt>
+      <Opt label={t('perf.bench.label')}>
+        <input className="text-in gp-in" type="text" value={label} maxLength={40} onChange={(e) => setLabel(e.target.value)} disabled={!st.available} aria-label={t('perf.bench.label')} placeholder={t('perf.bench.label')} />
+      </Opt>
+      <Opt label={t('perf.bench.runs')}>
+        <input className="text-in gp-in num" type="number" min={1} max={10} value={runs} onChange={(e) => setRuns(e.target.value)} disabled={!st.available} aria-label={t('perf.bench.runs')} />
+      </Opt>
+      <Msg text={msg} />
+      <Actions>
+        {st.available && <button className="btn ghost sm" onClick={folder}><FolderOpen size={14} /> {t('perf.folder')}</button>}
+        {st.available && <button className="btn ghost sm" onClick={load}>{t('perf.refresh')}</button>}
         <button className="btn primary sm" disabled={!st.available || busy || (mode === 'map' && !map)} onClick={start} title={t('perf.bench.tip')}>{busy ? <Busy on /> : <Play size={14} />} {t('perf.bench.start')}</button>
       </Actions>
-      {mode === 'map' && map && <p className="dim small">{map}</p>}
-      <Msg text={msg} />
-      {st.available && (
-        <Actions>
-          <button className="btn ghost sm" onClick={load}>{t('perf.refresh')}</button>
-          <button className="btn ghost sm" onClick={folder}><FolderOpen size={14} /> {t('perf.folder')}</button>
-        </Actions>
-      )}
       {st.results.length > 0 && (
         <table className="table small">
           <thead><tr><th>{t('perf.bench.label')}</th><th>{t('perf.bench.run')}</th><th>FPS</th><th>1 %</th><th>0.1 %</th><th>{t('perf.bench.stutters')}</th></tr></thead>
@@ -541,26 +528,27 @@ function Replays({ game }: { game: string }) {
     try { await invoke('replay_restore', { gameId: game, path: h.path }); setMsg(t('perf.rep.restored')); await load(); await search(); } catch (e) { setMsg(String(e)); }
   };
   const reveal = (p: string) => invoke('reveal_path', { path: p }).catch(() => undefined);
-  if (err) return <Block title={t('perf.rep.title')}><p className="dim small">{err}</p></Block>;
+  if (err) return <Block title={t('gp.perf.rep')}><p className="dim small">{err}</p></Block>;
   if (!st) return null;
   return (
-    <Block title={t('perf.rep.title')}>
-      <p className="dim small">{t('perf.rep.count', { n: st.count, mb: mb(st.bytes) })} {t('perf.rep.archived', { n: st.archivedCount, mb: mb(st.archivedBytes) })}</p>
-      <div className="perf-fields">
-        <label className="small">{t('perf.rep.older')} <input className="text-in" type="number" min={0} value={days} onChange={(e) => setDays(e.target.value)} style={{ width: 64 }} /> {t('perf.rep.days')}</label>
-        <label className="small">{t('perf.rep.keep')} <input className="text-in" type="number" min={0} value={keep} onChange={(e) => setKeep(e.target.value)} style={{ width: 72 }} /></label>
-        <label className="check small"><input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> {t('perf.rep.autosaves')}</label>
-      </div>
-      <Actions>
-        <button className="btn ghost sm" disabled={busy} onClick={show}>{t('perf.rep.archive')}</button>
-        <button className="btn ghost sm" disabled={busy || !st.canUndo} onClick={undo}><RotateCcw size={14} /> {t('perf.rep.undo')}</button>
-        <button className="btn ghost sm" onClick={() => reveal(st.archiveDir)}><FolderOpen size={14} /> {t('perf.folder')}</button>
-      </Actions>
+    <Block title={t('gp.perf.rep')} sub={t('perf.rep.count', { n: st.count, mb: mb(st.bytes) }) + ' ' + t('perf.rep.archived', { n: st.archivedCount, mb: mb(st.archivedBytes) })}>
+      <Opt label={t('perf.rep.older')}>
+        <input className="text-in gp-in num" type="number" min={0} value={days} onChange={(e) => setDays(e.target.value)} aria-label={t('perf.rep.older')} /><span className="dim small gp-unit">{t('perf.rep.days')}</span>
+      </Opt>
+      <Opt label={t('perf.rep.keep')}>
+        <input className="text-in gp-in num" type="number" min={0} value={keep} onChange={(e) => setKeep(e.target.value)} aria-label={t('perf.rep.keep')} /><span className="gp-unit" />
+      </Opt>
+      <Opt label={t('perf.rep.autosaves')}><Toggle on={auto} label={t('perf.rep.autosaves')} onChange={() => setAuto(!auto)} /></Opt>
       <Msg text={msg} />
       <Actions>
-        <input className="text-in" type="text" value={q} placeholder={t('perf.rep.searchHint')} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') search(); }} />
-        <button className="btn ghost sm" disabled={busy} onClick={search}>{busy ? <Busy on /> : <Search size={14} />} {t('perf.rep.search')}</button>
+        <button className="btn ghost sm" onClick={() => reveal(st.archiveDir)}><FolderOpen size={14} /> {t('perf.folder')}</button>
+        <button className="btn ghost sm" disabled={busy || !st.canUndo} onClick={undo}><RotateCcw size={14} /> {t('perf.rep.undo')}</button>
+        <button className="btn primary sm" disabled={busy} onClick={show}>{t('perf.rep.archive')}</button>
       </Actions>
+      <div className="perf-search">
+        <input className="text-in gp-in" type="text" value={q} placeholder={t('perf.rep.searchHint')} aria-label={t('perf.rep.search')} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') search(); }} />
+        <button className="btn ghost sm" disabled={busy} onClick={search}>{busy ? <Busy on /> : <Search size={14} />} {t('perf.rep.search')}</button>
+      </div>
       {hits && (hits.length === 0 ? <p className="dim small">{t('perf.rep.none')}</p> : (
         <table className="table small">
           <tbody>{hits.slice(0, 60).map((h) => (
@@ -573,7 +561,7 @@ function Replays({ game }: { game: string }) {
         </table>
       ))}
       {plan && (
-        <Modal title={t('perf.confirm')} onClose={() => setPlan(null)} actions={<><button className="btn ghost" onClick={() => setPlan(null)}>{t('common.cancel')}</button><button className="btn" disabled={plan.count === 0} onClick={run}>{t('perf.rep.archive')}</button></>}>
+        <Modal title={t('perf.confirm')} onClose={() => setPlan(null)} actions={<><button className="btn ghost" onClick={() => setPlan(null)}>{t('common.cancel')}</button><button className="btn primary" disabled={plan.count === 0} onClick={run}>{t('perf.rep.archive')}</button></>}>
           <p className="small">{t('perf.rep.plan', { n: plan.count, mb: mb(plan.bytes) })}</p>
           <p className="small dim">{t('perf.rep.target')} {st.archiveDir}</p>
           <ul className="small">{plan.sample.slice(0, 15).map((s) => <li key={s}>{s}</li>)}</ul>
@@ -591,10 +579,10 @@ function StartWatch({ game }: { game: string }) {
   const [st, setSt] = useState<WatchState | null>(null);
   const load = useCallback(async () => { setSt(await invoke<WatchState>('startwatch_state', { gameId: game })); }, [game]);
   useEffect(() => { load().catch(() => undefined); }, [load]);
-  if (!st?.supported) return null;
+  if (!st?.supported) return <Block title={t('gp.perf.start')}><p className="dim small">{t('gp.perf.none')}</p></Block>;
   const toggle = async (on: boolean) => { await invoke('startwatch_set', { gameId: game, on }); await load(); };
   return (
-    <Block title={t('perf.watch.title')}>
+    <Block title={t('gp.perf.start')} tip={t('gp.perf.start.sub')}>
       <Opt label={t('perf.watch.record')} tip={t('perf.watch.tip')}><Toggle on={st.on} label={t('perf.watch.record')} title={t('perf.watch.tip')} onChange={() => toggle(!st.on)} /></Opt>
       {st.rows.length > 0 && (
         <table className="table small">
@@ -615,33 +603,49 @@ const GAMES = ['tmnf', 'tmuf', 'tmn-eswc', 'tm-sunrise'];
 /** Games with only the Cpu/Gpu synchro (no exe settings, benchmark or archive yet). */
 const SYNC_ONLY = ['tm-original'];
 
+type Sec = 'win' | 'sync' | 'gfx' | 'dxvk' | 'bench' | 'rep' | 'start';
+/** The open section per game for this session. */
+const lastSec = new Map<string, Sec>();
+
+/** Performance tab: a sub navigation on the left, one section at a time on the right. */
 export function PerfPanel({ game, profile }: { game: string; profile?: string }) {
   const t = useT();
-  const [tab, setTab] = useState<'opt' | 'bench' | 'rep' | 'watch'>('opt');
+  const [sec, setSecState] = useState<Sec>(() => lastSec.get(game) ?? 'win');
+  useEffect(() => { setSecState(lastSec.get(game) ?? 'win'); }, [game]);
+  const setSec = (x: Sec) => { lastSec.set(game, x); setSecState(x); };
   if (!isNative || !(GAMES.includes(game) || SYNC_ONLY.includes(game))) return null;
   if (SYNC_ONLY.includes(game)) {
     return (
-      <section className="panel">
-        <SectionHead title={t('perf.title')} right={<Gauge size={16} />} />
+      <section className="panel perf-solo">
         <GpuSync game={game} />
         <SmoothingHint game={game} profile={profile} />
       </section>
     );
   }
-  const tabs: [typeof tab, string][] = [['opt', t('perf.tab.opt')], ['bench', t('perf.tab.bench')], ['rep', t('perf.tab.rep')], ['watch', t('perf.tab.watch')]];
-  const body: Record<typeof tab, ReactNode> = {
-    opt: <><Optimize game={game} /><GpuSync game={game} /><GameConfig game={game} /><Dxvk game={game} /><SmoothingHint game={game} profile={profile} /></>,
+  const items: [Sec, string, ReactNode][] = [
+    ['win', t('gp.perf.win'), <Monitor size={16} />], ['sync', t('gp.perf.sync'), <Timer size={16} />], ['gfx', t('gp.perf.gfx'), <ImageIcon size={16} />],
+    ['dxvk', t('gp.perf.dxvk'), <Zap size={16} />], ['bench', t('gp.perf.bench'), <Gauge size={16} />], ['rep', t('gp.perf.rep'), <Archive size={16} />], ['start', t('gp.perf.start'), <Rocket size={16} />],
+  ];
+  const body: Record<Sec, ReactNode> = {
+    win: <Optimize game={game} />,
+    sync: <><GpuSync game={game} /><SmoothingHint game={game} profile={profile} /></>,
+    gfx: <GameConfig game={game} />,
+    dxvk: <Dxvk game={game} />,
     bench: <Bench game={game} profile={profile} />,
     rep: <Replays game={game} />,
-    watch: <StartWatch game={game} />,
+    start: <StartWatch game={game} />,
   };
   return (
-    <section className="panel">
-      <SectionHead title={t('perf.title')} right={<Gauge size={16} />} />
-      <div className="seg sm perf-tabs" role="tablist">
-        {tabs.map(([id, label]) => <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>{label}</button>)}
-      </div>
-      {body[tab]}
-    </section>
+    <div className="perf-layout">
+      <nav className="perf-nav panel" aria-label={t('perf.title')}>
+        {items.map(([id, label, icon], i) => (
+          <Fragment key={id}>
+            {i === 4 && <div className="perf-nav-sep" />}
+            <button className={'perf-nav-item' + (sec === id ? ' on' : '')} aria-current={sec === id ? 'page' : undefined} onClick={() => setSec(id)}>{icon}<span>{label}</span></button>
+          </Fragment>
+        ))}
+      </nav>
+      <section className="panel perf-body">{body[sec]}</section>
+    </div>
   );
 }

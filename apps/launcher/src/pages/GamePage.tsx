@@ -1,11 +1,12 @@
 import { AlertTriangle, ArrowLeft, ArrowUpCircle, BookOpen, Bug, Download, ExternalLink, Film, FolderOpen, Globe, Lock, Map as MapIcon, Play, RefreshCw, Save } from 'lucide-react';
+import { GpRow } from '../ui/GpRows';
 import { useT } from '../i18n';
 import { TMX_SITE } from '../data/tmx';
 import { useEffect, useState } from 'react';
 import { go, tmlName, useHubState } from '../state';
 import { backend, isNative, type ProxyScan } from '../data/backend';
-import { GameArt, GameLogo, ModIcon, PlayButton, ProfileSelect, SectionHead, TmText, Toggle } from '../ui/common';
-import { cmpVersion, profileGameKey, timeAgo, type ModView } from '../data/model';
+import { GameArt, GameLogo, ModIcon, PlayButton, ProfileSelect, SectionHead, Toggle } from '../ui/common';
+import { cmpVersion, profileGameKey, type ModView } from '../data/model';
 import { instanceGames } from '../ui/Instances';
 import { OpInstalledPlugins } from './ModSources';
 import { EswcMods } from '../ui/EswcMods';
@@ -27,6 +28,7 @@ import { GpuSyncTip, PerfPanel } from '../ui/PerfPanel';
 import { gameSeconds, usePlaytime, useFormatTime } from '../ui/Playtime';
 import { CommandLine, GameModsSection, InstallationsCard } from '../ui/GameMods';
 import { ModUpdates } from '../ui/ModUpdates';
+import { GameMedia, GameNews, GameReleases, InProfile } from '../ui/GameOverview';
 import { ClassicCard, ConsoleCard, HighlandsSwitch, isSteamPath, SteamFixCard, SuggestionsCard, UnitedHint, WhereToGet } from '../ui/Classics';
 
 export function foreverMods(mods: ModView[]) {
@@ -56,36 +58,28 @@ export function ModTile({ m, profile }: { m: ModView; profile: Profile }) {
   );
 }
 
-const RECENT_FOLDER: Record<string, string> = {
-  forever: 'Documents\\TrackMania\\Tracks', maniaplanet: 'Documents\\ManiaPlanet', tm2020: 'Documents\\Trackmania',
-};
-
-function Recent({ g }: { g: GameView }) {
+/** One installed mod of the profile on the game page: icon, name and version, an update chip where there is one, the switch. */
+export function ModRow({ m, profile }: { m: ModView; profile: Profile }) {
   const hub = useHubState();
   const t = useT();
-  const key = g.family === 'forever' ? 'forever' : g.family === 'maniaplanet' ? 'maniaplanet' : g.family === 'tm2020' ? 'tm2020' : null;
-  if (!key) return null;
-  const r = hub.snapshot.recent[key];
-  const clean = (n: string) => n.replace(/\.(Replay|Challenge|Map)\.gbx$/i, '');
-  const rows = [
-    ...r.replays.slice(0, 4).map((x) => ({ ...x, kind: 'replay' as const })),
-    ...r.maps.slice(0, 3).map((x) => ({ ...x, kind: 'map' as const })),
-  ];
+  const entry = profile.mods.find((x) => x.id === m.id);
+  const on = !!entry;
+  const isCore = m.id === 'CoreMod';
+  const usedVersion = entry?.version ?? m.installedLatest;
+  const update = m.latest && usedVersion && cmpVersion(m.latest, usedVersion) > 0;
   return (
-    <section className="panel">
-      {/* Source: the newest .Gbx files in the game's Documents folder (scan.rs recent_files), read-only. */}
-      <SectionHead title={<span title={t('game.recentTip', { folder: RECENT_FOLDER[key] })}>{t('game.recent')}</span>} sub={g.family === 'forever' ? t('game.recentSub') : undefined} />
-      {rows.length === 0 && <div className="dim small">{t('game.noRecent')}</div>}
-      <ul className="recent">
-        {rows.map((x) => (
-          <li key={x.kind + x.name}>
-            {x.kind === 'replay' ? <Film size={15} /> : <MapIcon size={15} />}
-            <TmText text={clean(x.name)} className="grow ellip" title={clean(x.name)} />
-            <span className="dim small nowrap">{timeAgo(x.modified)}</span>
-          </li>
-        ))}
-      </ul>
-    </section>
+    <div className={'gm-row mod-row' + (on || isCore ? ' on' : '')} onClick={() => go('mods', m.id)} role="button" tabIndex={0} title={m.description ?? m.name}
+      onKeyDown={(e) => { if (e.key === 'Enter') go('mods', m.id); }}>
+      <ModIcon mod={m} size={40} />
+      <span className="grow min0">
+        <b className="ellip">{m.name}</b>
+        <span className="dim small ellip">{entry?.version ? t('common.fixedVer', { v: entry.version }) : usedVersion ?? ''}</span>
+      </span>
+      {update && <span className="pill tiny update-chip" title={t('game.updateTip', { v: m.latest })}><ArrowUpCircle size={13} /> {m.latest}</span>}
+      {isCore
+        ? <span className="dim small lockline" title={t('game.autoTip')}><Lock size={14} /> {t('common.auto')}</span>
+        : <Toggle on={hub.modPending(profile.id, m.id) ?? on} busy={hub.modPending(profile.id, m.id) !== undefined} label={m.name} onChange={() => hub.toggleMod(profile.id, m.id)} />}
+    </div>
   );
 }
 
@@ -105,7 +99,7 @@ function InstallInfoPanel({ g, profile }: { g: GameView; profile: Profile | null
   const parts = Object.entries(played).filter(([k]) => k.startsWith(g.id + '@')).map(([k, e]) => `${hub.instances.find((i) => i.id === k.split('@')[1])?.name ?? k.split('@')[1]}: ${fmt(e.seconds)}`);
   return (
     <section className="panel">
-      <SectionHead title={t('gm.start')} />
+      <SectionHead hd title={t('gm.start')} />
       <dl className="kv">
         <dt>{t('playtime.played')}</dt><dd title={parts.join('\n')}>{secs > 0 ? fmt(secs) : '-'}</dd>
         {g.family === 'forever' && tmlProgram && <>
@@ -114,12 +108,12 @@ function InstallInfoPanel({ g, profile }: { g: GameView; profile: Profile | null
         <dt>{t('game.startsWith')}</dt>
         <dd>{cmd ? <CommandLine text={cmd} max={40} /> : '-'}</dd>
       </dl>
-      <div className="btn-grid2">
-        {g.install && <button className="btn ghost sm" onClick={async () => (isNative ? backend.reveal!(g.install!.path).then((r) => { if (!r.ok) hub.toast(r); }) : hub.toast({ message: t('common.previewFolder'), command: g.install!.path }))}><FolderOpen size={15} /> {t('common.openFolder')}</button>}
-        {TMX_SITE[g.id] && <button className="btn ghost sm" onClick={() => go('maps', g.id)} title={t('game.mapsTip', { host: TMX_SITE[g.id] })}><Globe size={15} /> {t('nav.maps')}</button>}
-        <button className="btn ghost sm" title={TM_WIKI} onClick={() => backend.openExternal(TM_WIKI)}><BookOpen size={15} /> TrackMania Wiki</button>
-        {isNative && backend.openGameFolder && g.family !== 'console' && <button className="btn ghost sm" onClick={() => backend.openGameFolder!(g.id, 'replays').then((r) => { if (!r.ok) hub.toast(r); })} title={t('game.replaysTip')}><Film size={15} /> {t('game.replaysFolder')}</button>}
-        {isNative && backend.openGameFolder && g.family !== 'console' && <button className="btn ghost sm" onClick={() => backend.openGameFolder!(g.id, 'maps').then((r) => { if (!r.ok) hub.toast(r); })} title={t('game.mapsFolderTip')}><FolderOpen size={15} /> {t('game.mapsFolder')}</button>}
+      <div className="gp-icons foot">
+        {g.install && <button className="btn ghost icon" title={t('common.openFolder')} aria-label={t('common.openFolder')} onClick={async () => (isNative ? backend.reveal!(g.install!.path).then((r) => { if (!r.ok) hub.toast(r); }) : hub.toast({ message: t('common.previewFolder'), command: g.install!.path }))}><FolderOpen size={16} /></button>}
+        {isNative && backend.openGameFolder && g.family !== 'console' && <button className="btn ghost icon" onClick={() => backend.openGameFolder!(g.id, 'replays').then((r) => { if (!r.ok) hub.toast(r); })} title={t('game.replaysTip')} aria-label={t('game.replaysFolder')}><Film size={16} /></button>}
+        {isNative && backend.openGameFolder && g.family !== 'console' && <button className="btn ghost icon" onClick={() => backend.openGameFolder!(g.id, 'maps').then((r) => { if (!r.ok) hub.toast(r); })} title={t('game.mapsFolderTip')} aria-label={t('game.mapsFolder')}><MapIcon size={16} /></button>}
+        {TMX_SITE[g.id] && <button className="btn ghost icon" onClick={() => go('maps', g.id)} title={t('game.mapsTip', { host: TMX_SITE[g.id] })} aria-label={t('nav.maps')}><Globe size={16} /></button>}
+        <button className="btn ghost icon" title="TrackMania Wiki" aria-label="TrackMania Wiki" onClick={() => backend.openExternal(TM_WIKI)}><BookOpen size={16} /></button>
       </div>
     </section>
   );
@@ -153,6 +147,41 @@ function CpNotice({ profile }: { profile: Profile }) {
       <div className="small grow">{t('cp.notice', { v: used })}</div>
       {isNative && latest && tmlName(profile) && <button className="btn primary sm" disabled={busy} onClick={update}><ArrowUpCircle size={14} /> {t('common.update')}</button>}
     </div>
+  );
+}
+
+/** Mods of the profile with a newer version (Mods tab, right column): one row each with Update; hidden when none. */
+function GameUpdates({ profile }: { profile: Profile | null }) {
+  const hub = useHubState();
+  const t = useT();
+  if (!profile || !tmlName(profile)) return null;
+  const rows = profile.mods.flatMap((e) => {
+    const m = hub.mods.find((x) => x.id === e.id);
+    const used = e.version ?? m?.installedLatest ?? null;
+    return m && m.latest && used && cmpVersion(m.latest, used) > 0 ? [{ m, e, used }] : [];
+  });
+  if (!rows.length) return null;
+  const run = async ({ m, e }: (typeof rows)[number]) => {
+    const key = 'mod:' + m.id;
+    hub.setBusy((b) => ({ ...b, [key]: 'download' }));
+    let r = m.installedVersions.includes(m.latest!) ? { ok: true, message: '' } : await backend.installMod(m.id, m.latest!, profile.name, false);
+    if (r.ok && e.version) r = await backend.setProfileModVersion!(profile.name, m.id, m.latest!);
+    hub.setBusy((b) => { const n = { ...b }; delete n[key]; return n; });
+    hub.toast(r.ok ? { message: t('rw.updated', { name: m.name, v: m.latest!, profile: profile.name }) } : r);
+  };
+  return (
+    <section className="gp-block">
+      <SectionHead hd title={t('rw.updates')} sub={String(rows.length)} />
+      <div className="gp-upd">
+        {rows.map((x) => (
+          <div className="gp-upd-row" key={x.m.id}>
+            <ModIcon mod={x.m} size={32} />
+            <span className="min0"><b className="ellip">{x.m.name}</b><span className="dim small ellip">{x.used} {'→'} {x.m.latest}</span></span>
+            {isNative && <button className="btn primary sm" disabled={!!hub.busy['mod:' + x.m.id]} onClick={() => void run(x)}><ArrowUpCircle size={14} /> {t('common.update')}</button>}
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -229,10 +258,9 @@ function EswcPanel({ g }: { g: GameView }) {
       {isNative && (
         <div className="start-options">
           <SectionHead title={t('eswc.startOptions')} />
-          <div className="setrow" title={t('eswc.showSettingsTip')}>
-            <div className="grow"><b>{t('eswc.showSettings')}</b><div className="dim small">{t('eswc.showSettingsTip')}</div></div>
+          <GpRow label={t('eswc.showSettings')} tip={t('eswc.showSettingsTip')}>
             <Toggle on={on} label={t('eswc.showSettings')} onChange={async () => { await backend.saveSettings!({ eswcUseLauncher: !on }); setOn(!on); }} />
-          </div>
+          </GpRow>
         </div>
       )}
     </section>
@@ -250,10 +278,9 @@ function ForeverStartOptions({ g }: { g: GameView }) {
   return (
     <section className="panel start-options">
       <SectionHead title={t('eswc.startOptions')} />
-      <div className="setrow" title={t('v052.launcherTip')}>
-        <div className="grow"><b>{t('v052.launcher')}</b><div className="dim small">{t('v052.launcherTip')}</div></div>
+      <GpRow label={t('v052.launcher')} tip={t('v052.launcherTip')}>
         <Toggle on={on} label={t('v052.launcher')} onChange={flip} />
-      </div>
+      </GpRow>
     </section>
   );
 }
@@ -272,16 +299,55 @@ function GameCompanions({ g, profile }: { g: GameView; profile: Profile | null }
   return <CompanionButtons items={items} game={g.id} />;
 }
 
+type GameTab = 'overview' | 'mods' | 'perf' | 'settings';
+/** The open tab per game for this session (back from a mod page lands on the same tab). */
+const lastTab = new Map<string, GameTab>();
+
 export function GamePage({ id }: { id: string }) {
   const hub = useHubState();
   const t = useT();
   const g = hub.game(id) ?? hub.game('tmuf');
+  const [tab, setTabState] = useState<GameTab>(() => lastTab.get(id) ?? 'overview');
+  useEffect(() => { setTabState(lastTab.get(g.id) ?? 'overview'); }, [g.id]);
+  const setTab = (x: GameTab) => { lastTab.set(g.id, x); setTabState(x); };
   const profile = hub.profileFor(g.id);
   const fmods = foreverMods(hub.mods);
   const [proxy] = useProxyMods(g);
   // The start files are read once in the background, so the scanner checks them before the click.
   useEffect(() => { if (g.installed) backend.prewarmLaunch?.(g.id); }, [g.id, g.installed]);
   const opInstalled = g.family === 'tm2020' ? hub.snapshot.openplanet.tm2020.installed : g.family === 'maniaplanet' ? hub.snapshot.openplanet.maniaplanet.installed : false;
+  // Mods: the same section on every game page (installed for this game + available for it); a tab once installed.
+  const modsBlock = (
+    <>
+      {g.modSystem === 'TMLoader' && (
+        <GameModsSection g={g} canTiles installedCount={profile ? fmods.length : 0} extra={g.installed && <ModUpdates game={g.id} embedded />}
+          installed={profile
+            ? (hub.look.modsView === 'tiles'
+              ? <div className="tiles gm-tiles">{fmods.map((m) => <ModTile key={m.id} m={m} profile={profile} />)}{fmods.length === 0 && <p className="dim gm2-empty">{t('gm.noneInstalled')}</p>}</div>
+              : <div className="gm-list mod-rows">{fmods.map((m) => <ModRow key={m.id} m={m} profile={profile} />)}{fmods.length === 0 && <p className="dim gm2-empty">{t('gm.noneInstalled')}</p>}</div>)
+            : <p className="dim small">{t('gm.noProfile')}</p>}
+          footer={<GameCompanions g={g} profile={profile} />} />
+      )}
+      {g.modSystem === 'Openplanet' && (
+        <GameModsSection g={g} installedCount={opInstalled ? 1 : 0} extra={g.installed && <ModUpdates game={g.id} embedded />} installedNames={opInstalled ? ['Openplanet'] : []}
+          installed={<><OpInstalledPlugins game={g.id} /><p className="dim small">{t('op.loadsAll')}</p></>} />
+      )}
+      {g.modSystem === 'None' && g.family !== 'classic' && g.family !== 'console' && (
+        <GameModsSection g={g} installedCount={proxy?.mods.length ?? 0} extra={g.installed && <ModUpdates game={g.id} embedded />} installedNames={(proxy?.mods ?? []).map((m) => m.id)}
+          installed={g.family === 'eswc' || g.family === 'legacy' ? <ProxyModList g={g} /> : <p className="dim small">{t('game.noLoader')}</p>}
+          actions={<button className="btn ghost sm" onClick={() => go('skins')}>{t('skins.title')}</button>}
+          footer={<GameCompanions g={g} profile={profile} />} />
+      )}
+      {/* Extras below the mods: optional looks and add-ons of the game (hidden when none applies). */}
+      {(g.id === 'tmnf' || g.id === 'tmuf') && g.installed && (
+        <section className="panel game-extras">
+          <SectionHead title={t('game.extras')} />
+          {g.id === 'tmuf' && <HighlandsSwitch g={g} />}
+          <SkidMarks g={g} />
+        </section>
+      )}
+    </>
+  );
   return (
     <div className="gamepage">
       <section className={'hero small' + (envOf(g.id) ? ' has-env' : '')}>
@@ -294,100 +360,121 @@ export function GamePage({ id }: { id: string }) {
           <GameLogo game={g} />
           <div className="hero-actions">
             <PlayButton game={g} />
-            {g.installed && <ProfileSelect game={g} />}
-            {g.installed && isNative && <button className="btn glass" title={t('report.tip')} onClick={() => hub.setDialog({ kind: 'report', gameId: g.id })}><Bug size={18} /> {t('report.button')}</button>}
+            {/* What a profile is and what "Separate installation" adds: the select's tooltip (games that can have one). */}
+            {g.installed && <span className="psel-wrap" title={instanceGames(profileGameKey(g.id)).length > 0 ? t('profiles.hint') : undefined}><ProfileSelect game={g} /></span>}
+            {g.installed && isNative && <button className="btn glass icon" title={t('report.tip')} aria-label={t('report.button')} onClick={() => hub.setDialog({ kind: 'report', gameId: g.id })}><Bug size={18} /></button>}
           </div>
-          {/* What a profile is and what "Separate installation" adds (games that can have one). */}
-          {g.installed && instanceGames(profileGameKey(g.id)).length > 0 && <p className="hero-hint">{t('profiles.hint')}</p>}
         </div>
       </section>
 
-      <div className="game-grid">
-        <div className="col">
-          {g.installed && <GpuSyncTip game={g.id} />}
-          {g.installed && <SuggestionsCard g={g} />}
-          {g.family === 'console' && <ConsoleCard g={g} />}
-          {g.family === 'classic' && <ClassicCard g={g} />}
-          {g.family === 'forever' && g.installed && <TmloaderSetupCard game={g.id} />}
-          {g.family === 'forever' && profile && tmlName(profile) && <CpNotice profile={profile} />}
-          {/* Horizon Client first: the main block of the game page (status, install, its modules). */}
-          <div id="horizon-client">
-            {(g.family === 'eswc' || g.family === 'legacy') && g.installed && <HorizonLegacyCard g={g} />}
-            {g.family === 'forever' && g.installed && <HorizonForeverCard g={g} profile={profile} />}
-          </div>
-          {g.family === 'forever' && g.installed && isSteamPath(g.install?.path) && <SteamFixCard g={g} />}
-          {g.modSystem === 'Openplanet' && g.installed && <OpenplanetCard game={g.id} />}
-
-          {/* Mods: the same section on every game page (installed for this game + available for it). */}
-          {g.modSystem === 'TMLoader' && (
-            <GameModsSection g={g} title={profile ? t('game.modsIn', { name: profile.name }) : undefined} sub={profile ? t('game.modsOn', { n: profile.mods.length }) : undefined}
-              installed={profile
-                ? <div className="tiles">{fmods.map((m) => <ModTile key={m.id} m={m} profile={profile} />)}{fmods.length === 0 && <p className="dim small">{t('gm.noneInstalled')}</p>}</div>
-                : <p className="dim small">{t('gm.noProfile')}</p>}
-              footer={<GameCompanions g={g} profile={profile} />} />
-          )}
-          {g.modSystem === 'Openplanet' && (
-            <GameModsSection g={g} sub={opInstalled ? t('game.opFound') : t('game.opMissing')} installedNames={opInstalled ? ['Openplanet'] : []}
-              installed={<><OpInstalledPlugins game={g.id} /><p className="dim small">{t('op.loadsAll')}</p></>} />
-          )}
-          {g.modSystem === 'None' && g.family !== 'classic' && g.family !== 'console' && (
-            <GameModsSection g={g} installedNames={(proxy?.mods ?? []).map((m) => m.id)}
-              installed={g.family === 'eswc' || g.family === 'legacy' ? <ProxyModList g={g} /> : <p className="dim small">{t('game.noLoader')}</p>}
-              actions={<button className="btn ghost sm" onClick={() => go('skins')}>{t('skins.title')}</button>}
-              footer={<GameCompanions g={g} profile={profile} />} />
-          )}
-          {g.installed && <ModUpdates game={g.id} />}
-          {/* Extras below the mods: optional looks and add-ons of the game (hidden when none applies). */}
-          {(g.id === 'tmnf' || g.id === 'tmuf') && g.installed && (
-            <section className="panel game-extras">
-              <SectionHead title={t('game.extras')} />
-              {g.id === 'tmuf' && <HighlandsSwitch g={g} />}
-              <SkidMarks g={g} />
-            </section>
-          )}
-
-          {/* Performance in the main column: the biggest card, it made the side column twice as long as this one. */}
-          {g.installed && g.family !== 'console' && <PerfPanel game={g.id} profile={profile?.name} />}
-
-          {isNative && (g.family === 'eswc' || g.family === 'legacy') && qGameOf(g.id) && (
-            <section className="panel"><LiveServers games={[qGameOf(g.id)!]} compact title={t('nav.servers')} /></section>
-          )}
+      {g.installed && (
+        <div className="gp-tabs" role="tablist" aria-label={g.name}>
+          {(['overview', 'mods', 'perf', 'settings'] as const).filter((x) => x !== 'perf' || g.family !== 'console').map((x) => (
+            <button key={x} role="tab" aria-selected={tab === x} className={'gp-tab' + (tab === x ? ' on' : '')} onClick={() => setTab(x)}>
+              {t('gp.tab.' + x)}
+              {x === 'mods' && g.modSystem === 'TMLoader' && profile && profile.mods.length > 0 && <span className="gp-count">{profile.mods.length}</span>}
+            </button>
+          ))}
         </div>
-        <div className="col side">
+      )}
+
+      {g.installed && tab === 'perf' && (
+        <div className="gp-pane gp-wide">{g.family !== 'console' && <PerfPanel game={g.id} profile={profile?.name} />}</div>
+      )}
+      {g.installed && tab === 'settings' && (
+        <div className="gp-pane gp-cols gp-settings">
           {g.family === 'eswc' && <EswcPanel g={g} />}
-          {g.family === 'forever' && g.installed && <ForeverStartOptions g={g} />}
+          {g.family === 'forever' && <ForeverStartOptions g={g} />}
           {isNative && <LinuxGameSetupCard game={g.id} />}
-          {g.installed && g.family !== 'console' && <InstallationsCard g={g} />}
-          {g.installed && <InstallInfoPanel g={g} profile={profile} />}
-          {g.installed && g.family !== 'console' && <HealthCheckCard game={g.id} />}
-          {g.installed && g.family !== 'console' && <HistoryCard game={g.id} />}
-          <Recent g={g} />
-          {g.id === 'tmuf' && <UnitedHint />}
-          {!g.installed && (g.family === 'classic' || g.family === 'console') && <WhereToGet g={g} />}
-          {/* ManiaPlanet found, this title pack missing: one hint with Folder and Scan (the hero's Get button
-              scrolls here instead of showing the same text as a toast). */}
-          {!g.installed && g.family === 'maniaplanet' && g.install && (
-            <section className="panel hint-card" id="mp-pack">
-              <SectionHead title={t('library.mpPackMissing')} />
-              <p className="small">{t('get.mpAddIn', { title: g.short })}</p>
-              <div className="row-btns">
-                {isNative && backend.openManiaPlanet && <button className="btn primary sm" onClick={() => {
-                  // ManiaPlanet's own menu adds the title; scan again once it is closed.
-                  void backend.openManiaPlanet!(g.install!.path).then(() => backend.rescan!()).then(() => hub.toast({ message: t('library.scanned') })).catch((e) => hub.toast({ ok: false, message: String(e) }));
-                }}><Play size={14} /> {t('get.openMp')}</button>}
-                {isNative && <button className="btn ghost sm" onClick={() => backend.reveal?.(g.install!.path)}><FolderOpen size={14} /> {t('common.folder')}</button>}
-                <button className="btn ghost sm" onClick={() => { void backend.rescan!().then(() => hub.toast({ message: t('library.scanned') })); }}><RefreshCw size={14} /> {t('library.scan')}</button>
-              </div>
-            </section>
-          )}
-          {!g.installed && g.family !== 'classic' && g.family !== 'console' && !(g.family === 'maniaplanet' && g.install) && (
-            <section className="panel">
-              <SectionHead title={t('common.notInstalled')} />
-              <p className="dim">{g.note ? t(g.note) : g.titleId ? t('game.getPack') : t('game.getGame')}</p>
+          {g.family !== 'console' && (
+            <section className="panel" id="verlauf">
+              <SectionHead title={t('gp.maint')} />
+              <HealthCheckCard game={g.id} />
+              <HistoryCard game={g.id} />
             </section>
           )}
         </div>
-      </div>
+      )}
+      {g.installed && tab === 'mods' && (
+        <div className="gp-pane gp-mods-cols">
+          <div className="gm-main">{modsBlock}</div>
+          <aside className="gm-side">
+            {hub.profilesFor(g.id).length > 0 && (
+              <section className="gp-block">
+                <SectionHead hd title={t('common.profile')} />
+                <ProfileSelect game={g} />
+              </section>
+            )}
+            <GameUpdates profile={profile} />
+            <GameReleases g={g} />
+          </aside>
+        </div>
+      )}
+
+      {g.installed && tab === 'overview' && <div className="gp-tiprow"><GpuSyncTip game={g.id} /></div>}
+      {(!g.installed || tab === 'overview') && (
+        <div className="game-grid">
+          <div className="col">
+            {g.family === 'console' && <ConsoleCard g={g} />}
+            {g.family === 'classic' && <ClassicCard g={g} />}
+            {/* Only when there is something to fix: the block (and its heading) is hidden while its body is empty. */}
+            {g.installed && (
+              <div className="gp-needs">
+                <SectionHead hd title={t('rw.needsLook')} />
+                <div className="gp-needs-body">
+                  {g.family === 'forever' && <TmloaderSetupCard game={g.id} />}
+                  {g.family === 'forever' && profile && tmlName(profile) && <CpNotice profile={profile} />}
+                  {g.family === 'forever' && isSteamPath(g.install?.path) && <SteamFixCard g={g} />}
+                </div>
+              </div>
+            )}
+            {/* Horizon Client first: the main block of the game page (status, install, its modules). */}
+            <div id="horizon-client">
+              {(g.family === 'eswc' || g.family === 'legacy') && g.installed && <HorizonLegacyCard g={g} />}
+              {g.family === 'forever' && g.installed && <HorizonForeverCard g={g} profile={profile} />}
+            </div>
+            {g.modSystem === 'Openplanet' && g.installed && <OpenplanetCard game={g.id} />}
+            {g.installed && <InProfile g={g} profile={profile} extra={g.modSystem === 'Openplanet' ? (opInstalled ? ['Openplanet'] : []) : (proxy?.mods ?? []).map((m) => m.id)} onMods={() => setTab('mods')} />}
+            {g.installed && <GameMedia g={g} />}
+            {g.installed && <SuggestionsCard g={g} />}
+            {/* Not installed: no tabs, the mods for this game stay on the one page. */}
+            {!g.installed && modsBlock}
+            {isNative && (g.family === 'eswc' || g.family === 'legacy') && qGameOf(g.id) && (
+              <section className="panel"><LiveServers games={[qGameOf(g.id)!]} compact title={t('nav.servers')} /></section>
+            )}
+          </div>
+          <div className="col side">
+            {g.installed && g.family !== 'console' && <InstallationsCard g={g} />}
+            {g.installed && <GameNews g={g} />}
+            {g.installed && <InstallInfoPanel g={g} profile={profile} />}
+            {g.id === 'tmuf' && <UnitedHint />}
+            {!g.installed && g.family === 'eswc' && <EswcPanel g={g} />}
+            {!g.installed && (g.family === 'classic' || g.family === 'console') && <WhereToGet g={g} />}
+            {/* ManiaPlanet found, this title pack missing: one hint with Folder and Scan (the hero's Get button
+                scrolls here instead of showing the same text as a toast). */}
+            {!g.installed && g.family === 'maniaplanet' && g.install && (
+              <section className="panel hint-card" id="mp-pack">
+                <SectionHead title={t('library.mpPackMissing')} />
+                <p className="small">{t('get.mpAddIn', { title: g.short })}</p>
+                <div className="row-btns">
+                  {isNative && backend.openManiaPlanet && <button className="btn primary sm" onClick={() => {
+                    // ManiaPlanet's own menu adds the title; scan again once it is closed.
+                    void backend.openManiaPlanet!(g.install!.path).then(() => backend.rescan!()).then(() => hub.toast({ message: t('library.scanned') })).catch((e) => hub.toast({ ok: false, message: String(e) }));
+                  }}><Play size={14} /> {t('get.openMp')}</button>}
+                  {isNative && <button className="btn ghost sm" onClick={() => backend.reveal?.(g.install!.path)}><FolderOpen size={14} /> {t('common.folder')}</button>}
+                  <button className="btn ghost sm" onClick={() => { void backend.rescan!().then(() => hub.toast({ message: t('library.scanned') })); }}><RefreshCw size={14} /> {t('library.scan')}</button>
+                </div>
+              </section>
+            )}
+            {!g.installed && g.family !== 'classic' && g.family !== 'console' && !(g.family === 'maniaplanet' && g.install) && (
+              <section className="panel">
+                <SectionHead title={t('common.notInstalled')} />
+                <p className="dim">{g.note ? t(g.note) : g.titleId ? t('game.getPack') : t('game.getGame')}</p>
+              </section>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

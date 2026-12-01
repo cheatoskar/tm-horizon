@@ -512,12 +512,15 @@ export function GetButton({ game, size = 'lg' }: { game: GameView; size?: 'lg' |
   );
 }
 
-export function SectionHead({ title, right, sub }: { title: ReactNode; right?: ReactNode; sub?: ReactNode }) {
+/** `hd`: the condensed italic heading with a thin line underneath (shared `.hd-sec` class, styles-rework.css);
+ * `sub` then becomes the small uppercase meta text at the right end of the line. */
+export function SectionHead({ title, right, sub, hd }: { title: ReactNode; right?: ReactNode; sub?: ReactNode; hd?: boolean }) {
   return (
-    <div className="section-head">
+    <div className={'section-head' + (hd ? ' hd-sec' : '')}>
       <h2>{title}</h2>
-      {sub && <span className="dim">{sub}</span>}
-      <div className="grow" />
+      {hd ? <div className="grow" /> : null}
+      {sub && <span className={hd ? 'hd-meta' : 'dim'}>{sub}</span>}
+      {hd ? null : <div className="grow" />}
       {right}
     </div>
   );

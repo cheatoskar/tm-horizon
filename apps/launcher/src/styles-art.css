@@ -4,8 +4,8 @@
 
 .env-backdrop { position: absolute; inset: 0; overflow: hidden; }
 .env-backdrop img { width: 100%; height: 100%; object-fit: cover; filter: blur(7px) saturate(1.1); transform: scale(1.06); background-size: cover; background-position: center; }
-/* The game's own key art stays on top as a soft overlay so both read together. */
-.hero.has-env .hero-art { opacity: 0.4; mix-blend-mode: luminosity; }
+/* One background only: with the environment backdrop the game's key art layer is not drawn (two layers looked like a doubled, rotated image). */
+.hero.has-env .hero-art { display: none; }
 
 /* Repo dialog (text prepared for an issue form while the repository is not public). */
 .modal .input { background: rgba(var(--c-0-0-0), 0.25); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: inherit; }

@@ -785,6 +785,7 @@ mod tests {
                     std::fs::copy(from, to).map_err(|e| e.to_string())?;
                 }
                 crate::elevate::Op::Delete(p) => std::fs::remove_file(p).map_err(|e| e.to_string())?,
+                crate::elevate::Op::MkDir(d) => std::fs::create_dir_all(d).map_err(|e| e.to_string())?,
             }
         }
         Ok(())

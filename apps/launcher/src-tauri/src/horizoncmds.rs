@@ -425,6 +425,57 @@ pub async fn horizon_plugin_enable(app: tauri::AppHandle, game: String, dir: Opt
     .await
 }
 
+/// The host root a look is read from / written to: the legacy game folder's `horizon` folder, or the
+/// TMLoader version folder (the profile's pinned one, else the newest).
+fn look_root(st: &AppState, game: &str, dir: Option<&str>, profile: Option<&str>) -> Result<PathBuf, String> {
+    if hh::is_legacy(game) {
+        let d = check_target(st, game, dir.ok_or("no folder")?)?;
+        return Ok(d.join(format::HOST_DIR));
+    }
+    if hh::is_forever(game) {
+        let root = st.tmloader_root().ok_or("TMLoader not found")?;
+        let info = crate::tmloader::read_info(&root);
+        let pinned = profile.and_then(|n| info.profiles.iter().find(|p| p.name == n)).and_then(|p| p.mods.iter().find(|m| m.id == format::TML_PRODUCT)).and_then(|m| m.version.clone());
+        return hh::tml_host_root(&root, pinned.as_deref()).ok_or_else(|| "Horizon Client is not installed in TMLoader".to_string());
+    }
+    Err("Horizon Client does not run on this game".into())
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LookInfo {
+    #[serde(flatten)]
+    pub state: hh::LookState,
+    /// The game runs: the client rewrites host.json itself, so nothing is written now.
+    pub running: bool,
+}
+
+/// The menu look the client will read (see `hh::look_file` for which file), prefilled with its defaults.
+#[tauri::command]
+pub async fn horizon_look_get(app: tauri::AppHandle, game: String, dir: Option<String>, profile: Option<String>) -> Result<LookInfo, String> {
+    crate::bg::run(move || -> Result<LookInfo, String> {
+        let st = tauri::Manager::state::<AppState>(&app);
+        let root = look_root(&st, &game, dir.as_deref(), profile.as_deref())?;
+        Ok(LookInfo { state: hh::look_read(&root, hh::setup_root_for(&root).as_deref()), running: game_running(&game).is_err() })
+    })
+    .await
+}
+
+/// Writes the look (and `ui.welcomeDone`) into the file the client reads. Refused while the game runs.
+#[tauri::command]
+pub async fn horizon_look_set(app: tauri::AppHandle, game: String, dir: Option<String>, profile: Option<String>, look: hh::Look) -> ActionResult {
+    crate::bg::run(move || -> ActionResult {
+        let st = tauri::Manager::state::<AppState>(&app);
+        res((|| {
+            let root = look_root(&st, &game, dir.as_deref(), profile.as_deref())?;
+            game_running(&game)?;
+            let path = hh::look_write(&root, hh::setup_root_for(&root).as_deref(), &look)?;
+            Ok(format!("Look saved ({})", path.display()))
+        })())
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn horizon_log(app: tauri::AppHandle, game: String, dir: Option<String>, profile: Option<String>) -> Result<Option<hh::LogFile>, String> {
     crate::bg::run(move || -> Result<Option<hh::LogFile>, String> {

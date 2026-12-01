@@ -5,7 +5,7 @@ import { profileFits, tmlName, useHubState } from '../state';
 import { backend, isNative, type Pack } from '../data/backend';
 import { TAS_TEMPLATE } from './TasCorner';
 import { tp, useT } from '../i18n';
-import { GameArt, ModIcon, PlayButton, SectionHead, Toggle } from '../ui/common';
+import { ModIcon, PlayButton, SectionHead, Toggle } from '../ui/common';
 import { foreverMods } from './GamePage';
 import { OpInstalledPlugins } from './ModSources';
 import type { Profile } from '../data/types';
@@ -106,21 +106,17 @@ export function Profiles({ initial }: { initial?: string }) {
           <span className="dim">{tas && group === 'forever' ? t('tas.profilesSub') : t('profiles.sub')}</span>
         </div>
       </div>
+      <div className="pf-tabs" role="tablist">
+        {groups.map((g) => {
+          const n = hub.profiles.filter((p) => p.game === g.key && fits(p)).length;
+          return (
+            <button key={g.key} role="tab" aria-selected={g.key === group} className={'pf-tab' + (g.key === group ? ' on' : '')} title={g.sub || t('common.noMods')} onClick={() => { setGroup(g.key); setSelId(null); }}>
+              {g.label}<span className="pf-tab-n">{n}</span>
+            </button>
+          );
+        })}
+      </div>
       <div className="prof-grid">
-        <div className="prof-groups">
-          {groups.map((g) => {
-            const n = hub.profiles.filter((p) => p.game === g.key && fits(p)).length;
-            return (
-              <button key={g.key} className={'pg' + (g.key === group ? ' on' : '')} onClick={() => { setGroup(g.key); setSelId(null); }}>
-                <GameArt game={hub.game(g.game)} variant="cover" className="pg-art" />
-                <span className="pg-text">
-                  <b className="ellip" title={g.label}>{g.label}</b>
-                  <span className="dim small">{g.sub || t('common.noMods')} · {n}</span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
 
         <div className="prof-list panel">
           <SectionHead title={t('profiles.list')} right={<>
@@ -154,7 +150,7 @@ export function Profiles({ initial }: { initial?: string }) {
           <div className="prof-detail panel">
             <div className="pd-head">
               <div>
-                <div className="dim small">{grp.label}</div>
+                <div className="dim small">{grp.label}{grp.sub && ` · ${grp.sub}`}</div>
                 <h2 className="pd-name">{sel.name} <button className="btn icon tiny" title={t('profiles.rename')} onClick={() => hub.toast({ message: t('profiles.previewRename') })}><Pencil size={13} /></button></h2>
               </div>
               <div className="grow" />

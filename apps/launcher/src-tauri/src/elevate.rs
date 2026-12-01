@@ -19,6 +19,8 @@ pub enum Op {
     Copy { from: PathBuf, to: PathBuf },
     /// Delete one file.
     Delete(PathBuf),
+    /// Create a folder (and its parents) when it is missing.
+    MkDir(PathBuf),
 }
 
 fn safe(p: &Path) -> Result<String, String> {
@@ -52,6 +54,14 @@ pub fn cmd_params(ops: &[Op]) -> Result<String, String> {
                     return Err("blocked".into());
                 }
                 parts.push(format!("del /f /q \"{}\"", safe(p)?));
+            }
+            Op::MkDir(d) => {
+                if crate::fsx::blocked(d) {
+                    return Err("blocked".into());
+                }
+                // In brackets: a bare `if` would take the following `&& <op>` into its own command.
+                let d = safe(d)?;
+                parts.push(format!("(if not exist \"{d}\\\" mkdir \"{d}\")"));
             }
         }
     }
@@ -137,6 +147,10 @@ mod tests {
         );
         // & and ( inside a quoted path are plain characters for cmd.
         assert!(cmd_params(&[Op::Delete(r"C:\Games\Tom & Jerry (1)\d3d9.dll".into())]).is_ok());
+        assert_eq!(
+            cmd_params(&[Op::MkDir(r"C:\Program Files (x86)\TmUnitedForever\GameData\Skins".into())]).unwrap(),
+            r#"/d /v:off /s /c "(if not exist "C:\Program Files (x86)\TmUnitedForever\GameData\Skins\" mkdir "C:\Program Files (x86)\TmUnitedForever\GameData\Skins")""#
+        );
     }
 
     #[test]
