@@ -44,6 +44,8 @@
 
 /* ---------- Home follows the selected game ---------- */
 .home-col { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+/* The last box of the left column (Events) grows to the bottom of the News box beside it: no gap above Servers. */
+.home-col > :last-child { flex: 1 1 auto; }
 .game-start { transition: box-shadow 0.3s, border-color 0.3s; }
 .game-start.highlight { border-color: rgba(var(--acc-rgb), 0.7); box-shadow: 0 0 0 3px rgba(var(--acc-rgb), 0.25); }
 .gs-row { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: center; }

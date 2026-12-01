@@ -324,6 +324,11 @@ pub fn local_app_data(prefix: &Path, user: Option<&str>) -> Option<PathBuf> {
     user_dir(prefix, user).map(|u| first_existing(&u, &["AppData/Local", "Local Settings/Application Data"]))
 }
 
+/// %APPDATA% of the prefix user (Wine before 5.0: "Application Data").
+pub fn app_data(prefix: &Path, user: Option<&str>) -> Option<PathBuf> {
+    user_dir(prefix, user).map(|u| first_existing(&u, &["AppData/Roaming", "Application Data"]))
+}
+
 pub fn program_files(prefix: &Path) -> Vec<PathBuf> {
     let c = prefix.join("drive_c");
     ["Program Files (x86)", "Program Files"].iter().map(|n| c.join(n)).filter(|p| p.is_dir()).collect()

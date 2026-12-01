@@ -765,7 +765,7 @@ const REG_FILE: &str = "server-registry.json";
 /// Bundled servers (game, address, name). The 100% TMX project's randomizer servers (public game ports
 /// from its deploy docs: TMNF 2350, TMUF 2351, ESWC 2352 on game.100tmx.com), then public TMNF servers
 /// seen in a server list on 2026-11-11 (ports as listed, names not known).
-pub const SEEDS: &[(&str, &str, Option<&str>)] = &[
+const BASE_SEEDS: &[(&str, &str, Option<&str>)] = &[
     ("tmnf", "game.100tmx.com:2350", Some("100% TMX (Nations Forever)")),
     ("tmuf", "game.100tmx.com:2351", Some("100% TMX (United Forever)")),
     ("eswc", "game.100tmx.com:2352", Some("100% TMX (Nations ESWC)")),
@@ -775,6 +775,43 @@ pub const SEEDS: &[(&str, &str, Option<&str>)] = &[
     ("tmnf", "87.237.52.153:2352", None),
     ("tmnf", "91.122.55.213:2312", None),
 ];
+
+/// The server list fetched once from the game's master server (2026-11-12, apps/server/seeds/server-seeds.json, same
+/// file the hub starts from): game, address, name. Servers that do not answer are simply hidden by the list.
+const MASTER_SEEDS: &str = include_str!("../seeds/server-seeds.json");
+
+/// All bundled servers: the entries above, then the master list (valid addresses of known games, no doubles).
+pub fn seeds() -> &'static [(String, String, Option<String>)] {
+    static S: OnceLock<Vec<(String, String, Option<String>)>> = OnceLock::new();
+    S.get_or_init(|| {
+        let mut out: Vec<(String, String, Option<String>)> = BASE_SEEDS.iter().map(|(g, a, n)| (g.to_string(), a.to_string(), n.map(String::from))).collect();
+        out.extend(master_seeds(MASTER_SEEDS));
+        let mut seen = std::collections::HashSet::new();
+        out.retain(|(g, a, _)| seen.insert(format!("{g}|{a}")));
+        out
+    })
+}
+
+/// Servers of a seed file text (`{"servers":[{game,address,name}]}`); bad entries are dropped.
+fn master_seeds(text: &str) -> Vec<(String, String, Option<String>)> {
+    #[derive(Deserialize)]
+    struct F {
+        servers: Vec<E>,
+    }
+    #[derive(Deserialize)]
+    struct E {
+        game: String,
+        address: String,
+        #[serde(default)]
+        name: Option<String>,
+    }
+    let Ok(f) = serde_json::from_str::<F>(text) else { return Vec::new() };
+    f.servers
+        .into_iter()
+        .filter(|e| GAMES.contains(&e.game.as_str()))
+        .filter_map(|e| Some((e.game, parse_address(&e.address).ok()?, clean_name(e.name))))
+        .collect()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -833,10 +870,10 @@ impl Registry {
         r
     }
     fn add_seeds(&mut self) {
-        for (g, a, n) in SEEDS {
+        for (g, a, n) in seeds() {
             let key = format!("{g}|{a}");
             if !self.seeds_removed.contains(&key) && !self.has(g, a) {
-                self.servers.push(RegEntry { game: g.to_string(), address: a.to_string(), name: n.map(String::from), source: "seed".into(), suggested: false });
+                self.servers.push(RegEntry { game: g.clone(), address: a.clone(), name: n.clone(), source: "seed".into(), suggested: false });
             }
         }
     }
@@ -1035,7 +1072,7 @@ where
 {
     // Decide who really needs a connection; mark them as asked right away so a second call at the
     // same time does not double the load.
-    let mut todo: Vec<usize> = Vec::new();
+    let mut todo: Vec<(usize, bool)> = Vec::new();
     {
         let mut t = table().lock().unwrap();
         for (i, (g, a)) in wanted.iter().enumerate() {
@@ -1044,10 +1081,13 @@ where
             let paused = !force && e.skip_until.map_or(false, |u| Instant::now() < u);
             if !recent && !paused {
                 e.last_query = Some(Instant::now());
-                todo.push(i);
+                todo.push((i, e.last_good.is_none()));
             }
         }
     }
+    // Servers that answered before go first (stable: the caller's order otherwise), the never-answered last.
+    todo.sort_by_key(|&(_, never)| never);
+    let todo: Vec<usize> = todo.into_iter().map(|(i, _)| i).collect();
     let next = AtomicUsize::new(0);
     let fresh: Mutex<HashMap<usize, StatusRow>> = Mutex::new(HashMap::new());
     let workers = parallel.clamp(1, MAX_PARALLEL).min(todo.len().max(1));
@@ -1517,7 +1557,7 @@ mod tests {
     fn registry_seeds_add_remove_import_export() {
         let dir = tempfile::tempdir().unwrap();
         let mut r = Registry::load(dir.path());
-        assert_eq!(r.servers.len(), SEEDS.len());
+        assert_eq!(r.servers.len(), seeds().len());
         assert!(r.servers.iter().all(|s| s.source == "seed"));
         // every game with a server query but no public list of its own has a seed (ESWC: the 100% TMX server)
         for g in ["tmnf", "tmuf", "eswc"] {
@@ -1533,18 +1573,18 @@ mod tests {
         assert!(!r.remove("tmnf", "5.175.222.165:7012"));
         r.save(dir.path()).unwrap();
         let again = Registry::load(dir.path());
-        assert_eq!(again.servers.len(), SEEDS.len(), "removed seed stays removed");
+        assert_eq!(again.servers.len(), seeds().len(), "removed seed stays removed");
         assert!(!again.servers.iter().any(|s| s.address == "5.175.222.165:7012"));
         let json = again.export();
-        let mut other = Registry { servers: vec![], seeds_removed: SEEDS.iter().map(|(g, a, _)| format!("{g}|{a}")).collect(), ..Registry::default() };
+        let mut other = Registry { servers: vec![], seeds_removed: seeds().iter().map(|(g, a, _)| format!("{g}|{a}")).collect(), ..Registry::default() };
         let (added, skipped) = other.import(&json).unwrap();
-        assert_eq!((added, skipped), (SEEDS.len(), 0));
-        assert_eq!(other.import(&json).unwrap(), (0, SEEDS.len()));
+        assert_eq!((added, skipped), (seeds().len(), 0));
+        assert_eq!(other.import(&json).unwrap(), (0, seeds().len()));
         assert!(other.import("not json").is_err());
         assert_eq!(other.import(r#"[{"game":"eswc","address":"2.2.2.2"},{"game":"x","address":"2.2.2.2"}]"#).unwrap(), (1, 1));
         let mut again = again;
         again.reset_seeds();
-        assert_eq!(again.servers.len(), SEEDS.len() + 1);
+        assert_eq!(again.servers.len(), seeds().len() + 1);
         // hub servers: merged after the player's own, never twice, bad ones dropped, not exported
         let mut c = Registry::load(dir.path());
         let n = c.set_community(vec![
@@ -1562,7 +1602,7 @@ mod tests {
         assert!(!c.remove("tmnf", "7.7.7.7:2350"));
         // a damaged file falls back to the defaults
         std::fs::write(dir.path().join(REG_FILE), b"{oops").unwrap();
-        assert_eq!(Registry::load(dir.path()).servers.len(), SEEDS.len());
+        assert_eq!(Registry::load(dir.path()).servers.len(), seeds().len());
     }
 
     // ---- fake servers
@@ -1740,12 +1780,54 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 11);
     }
 
+    /// Servers that answered before are asked first, never-answered ones last.
+    #[test]
+    fn scheduler_asks_known_good_servers_first() {
+        let wanted: Vec<(String, String)> = (0..6).map(|i| ("tmuf".to_string(), format!("10.98.0.{i}:2350"))).collect();
+        let order = Mutex::new(Vec::<String>::new());
+        let p = reply_payload(Variant::Forever, FOREVER_SERVER_INFO_REPLY);
+        let good = |a: &str| a.ends_with(".4:2350") || a.ends_with(".5:2350");
+        let ask = |_: &str, a: &str| {
+            order.lock().unwrap().push(a.to_string());
+            if good(a) { Ok(Queried { info: parse_server_info(&p[16..], Variant::Forever).unwrap(), ping_ms: 5, version: 7 }) } else { Err(QueryError::Timeout) }
+        };
+        // first round: nobody is known, caller's order; .4 and .5 answer
+        status_with(&wanted, false, 1, &ask);
+        assert_eq!(order.lock().unwrap().len(), 6);
+        order.lock().unwrap().clear();
+        {
+            let mut t = table().lock().unwrap();
+            for (g, a) in &wanted {
+                t.get_mut(&format!("{g}|{a}")).unwrap().last_query = Some(Instant::now() - MIN_GAP - Duration::from_secs(1));
+            }
+        }
+        status_with(&wanted, true, 1, &ask);
+        let o = order.lock().unwrap().clone();
+        assert!(good(&o[0]) && good(&o[1]), "known good first: {o:?}");
+        assert!(o[2..].iter().all(|a| !good(a)));
+    }
+
+    #[test]
+    fn master_seed_file_is_bundled_and_clean() {
+        let all = seeds();
+        let n = |g: &str| all.iter().filter(|(x, _, _)| x == g).count();
+        assert!(n("tmuf") >= 80, "tmuf {}", n("tmuf"));
+        assert!(n("tmnf") >= 9);
+        let mut keys: Vec<_> = all.iter().map(|(g, a, _)| format!("{g}|{a}")).collect();
+        keys.sort();
+        keys.dedup();
+        assert_eq!(keys.len(), all.len(), "no doubles");
+        assert!(master_seeds("not json").is_empty());
+        let m = master_seeds(r#"{"servers":[{"game":"tmuf","address":"1.2.3.4:2350","name":"A"},{"game":"x","address":"1.2.3.4"},{"game":"tmnf","address":"bad address!!"}]}"#);
+        assert_eq!(m, vec![("tmuf".to_string(), "1.2.3.4:2350".to_string(), Some("A".to_string()))]);
+    }
+
     /// Live check of the seed servers (real network, one query each). Not part of CI:
     /// `cargo test --lib live_seed_servers -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn live_seed_servers() {
-        for (g, a, _) in SEEDS {
+        for (g, a, _) in seeds() {
             let t0 = Instant::now();
             match query(a, g, Timeouts::default()) {
                 Ok(q) => println!("OK   {a}: {:?} {}/{} players, {}/{} spectators, mode {:?} limit {:?} map {:?} ({} maps), pw {}, ladder {}, login {:?}, reported {}, ping {} ms, {} ms total",
@@ -1755,6 +1837,21 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(500));
         }
+    }
+
+    /// All bundled servers through the scheduler (real network): `cargo test --lib live_all_seeds -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_all_seeds() {
+        let wanted: Vec<(String, String)> = seeds().iter().map(|(g, a, _)| (g.clone(), a.clone())).collect();
+        let t0 = Instant::now();
+        let rows = status_with(&wanted, true, MAX_PARALLEL, |g, a| query(a, g, Timeouts::list()));
+        for g in ["tmuf", "tmnf", "eswc"] {
+            let all = rows.iter().filter(|r| r.game == g).count();
+            let ok = rows.iter().filter(|r| r.game == g && r.state == "ok").count();
+            println!("{g}: {ok} of {all} answered");
+        }
+        println!("all {} in {} ms", rows.len(), t0.elapsed().as_millis());
     }
 
     /// Before/after timing of the whole list over a real registry file (real network, read only):

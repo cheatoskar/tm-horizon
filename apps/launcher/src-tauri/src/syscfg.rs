@@ -854,6 +854,28 @@ mod tests {
         assert!(undo_file(&data, "tmnf").is_err());
     }
 
+    /// A copy of a real TMUF Default.SystemConfig.Gbx (binary): set 6, read back 6, set 5, read back 5, the rest unchanged.
+    #[test]
+    fn real_tmuf_file_sync_round_trip() {
+        let f = include_bytes!("../tests/fixtures/tmuf_default.SystemConfig.Gbx").to_vec();
+        let d = parse(&f).unwrap();
+        let body = read_bin(&f).unwrap().body;
+        for v in [6u32, 5, 0, 7] {
+            let out = set_gpu_sync(&f, v).unwrap();
+            assert_eq!(gpu_sync(&out).unwrap(), v);
+            assert_eq!(parse(&out).unwrap(), d);
+            let (a, b) = (read_bin(&out).unwrap().body, &body);
+            assert_eq!(a.len(), b.len());
+            assert_eq!(a.iter().zip(b).filter(|(x, y)| x != y).count() <= 4, true, "only the one u32 differs");
+        }
+        let t = tempfile::tempdir().unwrap();
+        let cfg = t.path().join("Config").join("Default.SystemConfig.Gbx");
+        crate::fsx::write(&cfg, &set_gpu_sync(&f, 6).unwrap()).unwrap();
+        let diffs = apply_gpu_sync(&cfg, &t.path().join("data"), &t.path().join("bak"), "tmuf", 5).unwrap();
+        assert_eq!(diffs.len(), 1);
+        assert_eq!(gpu_sync(&std::fs::read(&cfg).unwrap()).unwrap(), 5);
+    }
+
     /// Run by hand against real files (read only): `TMH_REAL_CFG=<file> cargo test real_file -- --ignored --nocapture`.
     #[test]
     #[ignore]

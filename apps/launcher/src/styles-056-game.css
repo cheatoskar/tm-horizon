@@ -1,0 +1,175 @@
+/* 0.5.6 look (docs/design/launcher-look-056.md): game pages. Loaded after the older style files; every selector is
+   scoped to the game page (.gamepage, .gp-*, .perf-*). Rows: label (and one dim line) left, control right, 36 px
+   controls, thin dividers. Accent only for the selected item, switches that are on and the main action. */
+
+.gamepage { --gp-h: 36px; }
+
+/* ---- setting rows ---- */
+.gamepage .gp-row { display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 8px 0; min-width: 0; }
+.gamepage .gp-row + .gp-row { border-top: 1px solid var(--line); }
+.gamepage .gp-row-ico { flex: none; display: grid; place-items: center; width: 20px; color: var(--dim); }
+.gamepage .gp-row-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.gamepage .gp-row-text > b { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13.5px; font-weight: 600; line-height: 1.3; }
+.gamepage .gp-row-text > b .pill.tiny { margin-left: 0; vertical-align: 0; }
+.gamepage .gp-row-text > .dim { line-height: 1.4; }
+.gamepage .gp-ctl { display: flex; align-items: center; gap: 8px; flex: none; }
+
+/* one control height in rows, action rows and icon rows */
+.gamepage :is(.gp-row, .gp-actions, .gp-icons) .btn { height: var(--gp-h); box-sizing: border-box; }
+.gamepage :is(.gp-row, .gp-actions, .gp-icons) .btn.icon { width: var(--gp-h); min-width: var(--gp-h); padding: 0; justify-content: center; }
+.gamepage .gp-row .gp-ctl .btn.sg-x { color: var(--dim); border-color: transparent; background: none; }
+.gamepage .gp-row .gp-ctl .btn.sg-x:hover { color: var(--fg); background: rgba(var(--tint), 0.07); }
+
+.gamepage .gp-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--line); }
+.gamepage .gp-icons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.gamepage .gp-icons.foot { margin-top: 6px; padding-top: 16px; border-top: 1px solid var(--line); }
+.gamepage .panel .kv { margin-bottom: 0; }
+
+/* drawn select */
+.gp-select { position: relative; display: inline-flex; align-items: center; }
+.gp-select select { appearance: none; -webkit-appearance: none; height: var(--gp-h, 36px); min-width: 160px; box-sizing: border-box; padding: 0 34px 0 12px; border-radius: 10px; background: rgba(var(--tint), 0.05); border: 1px solid var(--line-2); color: var(--fg); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; color-scheme: dark; outline: 0; }
+:root[data-theme="light"] .gp-select select { color-scheme: light; }
+.gp-select select:hover:not(:disabled) { background: rgba(var(--tint), 0.08); }
+.gp-select select:focus-visible { border-color: var(--acc); box-shadow: 0 0 0 2px rgba(var(--acc-rgb), 0.25); }
+.gp-select select:disabled { opacity: 0.5; cursor: default; }
+.gp-select option { background: var(--h-1a1f2b); color: var(--fg); }
+.gp-select > svg { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--dim); }
+
+.gamepage input.text-in.gp-in { height: var(--gp-h); box-sizing: border-box; border-radius: 10px; width: 220px; }
+.gamepage input.text-in.gp-in.num { width: 84px; }
+.gamepage input.text-in.gp-in.wide { width: 300px; }
+
+/* ---- Overview ---- */
+.gamepage .gp-tiprow { padding: 0 var(--page-pad); margin-bottom: 18px; }
+.gamepage .gp-tiprow:empty { display: none; }
+.gp-tip { display: flex; align-items: center; gap: 14px; min-height: 60px; padding: 10px 14px 10px 18px; border-radius: 14px; background: rgba(var(--tint), 0.04); border: 1px solid var(--line); }
+.gp-tip > svg { flex: none; color: var(--dim); }
+.gp-tip-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.gp-tip-text > b { font-size: 13.5px; font-weight: 600; }
+.gp-tip .btn { height: var(--gp-h, 36px); }
+.gp-tip .bbtn { width: var(--gp-h, 36px); height: var(--gp-h, 36px); }
+
+.gamepage .game-grid > .col > .notice { margin: 0; }
+.gamepage .notice.cp-notice { border-color: var(--line); background: rgba(var(--tint), 0.04); flex-wrap: nowrap; padding: 10px 14px 10px 18px; min-height: 60px; }
+.gamepage .notice.cp-notice .btn { height: var(--gp-h); }
+
+.gamepage .suggest-card { border-color: rgba(var(--tint), 0.07); }
+.gamepage .sg-pill { margin-left: 0; background: rgba(var(--tint), 0.08); color: var(--fg-2); }
+
+/* ---- Extras (Mods tab) ---- */
+.gamepage .game-extras > .gp-extra + .gp-extra { margin-top: 0; border-top: 1px solid var(--line); border-radius: 0; }
+
+/* ---- Settings tab: cards in a row have the same height ---- */
+.gamepage .gp-pane.gp-settings { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); align-items: stretch; }
+.gamepage .gp-settings > .panel { display: flex; flex-direction: column; min-width: 0; }
+.gamepage .gp-settings > .panel > .gp-actions { margin-top: auto; }
+.gamepage .gp-settings > .panel .section-head { margin-bottom: 8px; }
+
+.gamepage .installs-card .inst-list { gap: 0; margin-bottom: 14px; }
+.gamepage .installs-card .inst-row { flex-wrap: wrap; row-gap: 8px; padding: 10px 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; }
+.gamepage .installs-card .inst-row:first-child { border-top: 0; }
+.gamepage .installs-card .inst-row > .grow { flex: 1 1 150px; }
+.gamepage .installs-card .inst-row .inst-actions { flex: none; flex-wrap: nowrap; }
+.gamepage .installs-card .inst-row .btn.icon.tiny { width: var(--gp-h); height: var(--gp-h); }
+.gamepage .installs-card .inst-row .inst-actions .btn { height: var(--gp-h); }
+/* only the selected one of several folders is marked */
+.gamepage .installs-card .inst-row.on { padding: 10px 12px; margin: 4px -12px; border-radius: 12px; border: 0; background: var(--acc-soft); box-shadow: inset 0 0 0 1px rgba(var(--acc-rgb), 0.4); }
+.gamepage .installs-card .inst-row.on + .inst-row { border-top-color: transparent; }
+
+/* ---- Performance: sub navigation left, one section right ---- */
+.gamepage .gp-pane.gp-wide { max-width: none; }
+.perf-layout { display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: 18px; align-items: start; max-width: 1360px; }
+.perf-nav { display: flex; flex-direction: column; gap: 2px; padding: 10px; }
+.perf-nav-item { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: var(--fg-2); font-size: 13.5px; font-weight: 600; text-align: left; cursor: pointer; transition: background 0.12s, color 0.12s; }
+.perf-nav-item > svg { flex: none; color: var(--dim); }
+.perf-nav-item:hover { background: rgba(var(--tint), 0.05); color: var(--fg); }
+.perf-nav-item.on { background: rgba(var(--tint), 0.08); color: var(--fg); }
+.perf-nav-item.on > svg { color: var(--acc); }
+.perf-nav-item:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.perf-nav-sep { height: 1px; margin: 6px 8px; background: var(--line); }
+
+.perf-body { min-width: 0; min-height: 440px; padding: 22px 24px; }
+.perf-sec { display: flex; flex-direction: column; min-width: 0; }
+.perf-sec-head { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+.perf-sec-head h3 { margin: 0; font-family: var(--head-font); font-size: 20px; font-weight: 700; letter-spacing: 0.01em; }
+.perf-sec-head .pill.tiny { margin-left: 0; }
+.perf-sec-sub { margin: 4px 0 16px; }
+.perf-rows { display: flex; flex-direction: column; min-width: 0; }
+.perf-rows > .gp-row:first-child { border-top: 1px solid var(--line); }
+.perf-rows > p { margin: 0; padding: 10px 0; }
+.perf-rows > .perf-msg { padding: 10px 0 0; }
+.perf-rows .gp-actions { margin-top: 10px; }
+.perf-rows > .gp-row + .gp-actions { margin-top: 14px; }
+.perf-rows table.table { display: table; width: 100%; margin-top: 16px; border: 0; border-radius: 0; background: none; overflow: visible; border-collapse: collapse; }
+.perf-rows table.table th { padding: 8px 10px; text-align: left; font-size: 11.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--dim); border-bottom: 1px solid var(--line-2); white-space: nowrap; }
+.perf-rows table.table td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.perf-rows table.table tr:last-child td { border-bottom: 0; }
+.perf-rows table.table :is(th, td):not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+.perf-rows table.table td .btn { height: 32px; }
+.gamepage .gp-unit { display: inline-block; width: 34px; }
+.gamepage .perf-search { display: flex; align-items: center; gap: 8px; margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+.gamepage .perf-search input.text-in.gp-in { flex: 1 1 auto; width: auto; min-width: 0; }
+.gamepage .perf-search .btn { height: var(--gp-h); }
+.perf-path { display: block; max-width: 560px; }
+.perf-state { margin-left: 0; }
+.perf-solo { max-width: 760px; }
+.perf-body .perf-hint { margin-top: 18px; }
+.perf-body .perf-hint > svg { color: var(--dim); }
+
+@media (max-width: 1000px) {
+  .perf-layout { grid-template-columns: minmax(0, 1fr); }
+  .perf-nav { flex-direction: row; flex-wrap: wrap; }
+  .perf-nav-sep { display: none; }
+}
+
+/* ---- round 2: more room, bigger and fewer elements ---- */
+.gamepage .gp-pane { gap: 24px; padding-bottom: 40px; }
+.gamepage .game-grid { gap: 24px; padding-bottom: 40px; }
+.gamepage .game-grid > .col { gap: 24px; }
+.gamepage .panel { padding: 24px 26px; }
+.gamepage .section-head { margin-bottom: 16px; }
+.gamepage .gp-tiprow { margin-bottom: 24px; }
+.gamepage .gp-tabs { margin-bottom: 26px; }
+.gamepage .gp-row { min-height: 58px; padding: 10px 0; }
+.gamepage .gp-row-text > b { font-size: 14.5px; }
+.gamepage .gp-row-text > .dim { font-size: 13px; }
+.perf-body { padding: 26px 28px; }
+.perf-sec-head h3 { font-size: 22px; }
+.perf-sec-sub { margin: 6px 0 20px; font-size: 13px; }
+.perf-sec-head + .perf-rows { margin-top: 18px; }
+.perf-sec-sub + .perf-rows { margin-top: 0; }
+
+/* ---- Mods tab: one filter, one calm list ---- */
+.gamepage .gm2 { padding: 24px 28px 28px; }
+.gm2-head { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+.gm2-head .btn { height: var(--gp-h); }
+.gm2 .gm2-seg { height: 44px; padding: 4px; }
+.gm2 .gm2-seg > button { height: 36px; padding: 0 16px; display: inline-flex; align-items: center; gap: 8px; font-size: 14px; }
+.gm2-n { min-width: 22px; height: 20px; padding: 0 6px; box-sizing: border-box; border-radius: 999px; background: rgba(var(--tint), 0.08); color: var(--fg-2); font-size: 11.5px; display: inline-flex; align-items: center; justify-content: center; }
+.gm2-seg > button.on .gm2-n { background: rgba(var(--acc-rgb), 0.2); color: var(--acc-2); }
+.gm2 .gm-list { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.gm2 .gm-row { gap: 14px; min-height: 68px; padding: 12px 6px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; }
+.gm2 .gm-list > .gm-row:first-child { border-top: 0; }
+.gm2 .gm-row:hover { background: rgba(var(--tint), 0.035); }
+.gm2 .gm-row > .grow > b { font-size: 14.5px; }
+.gm2 .gm-row .btn { height: var(--gp-h); }
+.gm2 .gm-row .btn.icon { width: var(--gp-h); min-width: var(--gp-h); padding: 0; justify-content: center; }
+.gm2 .mod-row:not(.on) .mod-icon { filter: grayscale(0.7); opacity: 0.7; }
+.gm2 .mod-row .lockline { display: inline-flex; align-items: center; gap: 6px; }
+.update-chip { display: inline-flex; align-items: center; gap: 4px; margin-left: 0; background: var(--acc-soft); color: var(--acc-2); font-variant-numeric: tabular-nums; }
+.gm2-all { margin-top: 14px; }
+.gm2-empty { padding: 28px 0; text-align: center; margin: 0; }
+.gm2 .gm-sub { margin: 28px 0 6px; }
+.gm2 .gm-sub:first-child { margin-top: 0; }
+.gm2 .gm-moreproj .gm-sub { margin-top: 32px; }
+.gm2-only-empty { padding-top: 8px; }
+.mod-updates.embedded { margin-top: 30px; padding-top: 4px; }
+.mod-updates.embedded .mu-head { display: flex; align-items: center; gap: 8px; margin: 22px 0 8px; }
+.mod-updates.embedded .mu-head .gm-sub { margin: 0; }
+.mod-updates.embedded .mu-head .btn { height: var(--gp-h); }
+.mod-updates.embedded .pd-mod { min-height: 60px; }
+.gamepage .panel.gp-extra { padding: 0; }
+.gamepage .game-extras > .panel.gp-extra { border-top: 0; }
+.gamepage .game-extras > .gp-extra + .gp-extra { border-top: 1px solid var(--line); }
+.gamepage .perf-nav.panel { padding: 10px; }
+.gamepage .perf-body.panel { padding: 26px 28px; }

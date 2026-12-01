@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.5.6 "Launcher Preview" (2026-12-01)
+
+Windows, plus Linux experimental (AppImage built on Ubuntu 22.04, Arch package), built with
+`TMHUB_RELEASE_PREVIEW=1`. Release text: `docs/release/notes-0.5.6.md`.
+
+- Statistics: replays of Nations ESWC, Sunrise and Original are read again (they all counted as empty). Their
+- TMX upload: a replay goes up as the game names it, "PS-Short-Desert 2(01'14''76)", not under the autosave's file name with its format codes.
+  header chunks carry the old id 0x2403F000/0x2403F001 (version 4, nickname but no login), which the replay reader
+  did not know; the header cache moves to `stats-headers-v5.json` so the empty entries are read again.
+- Home: Active mods shows Horizon Client and its switched-on modules on ESWC, Sunrise and Original (it lives in the
+  game folder there, not in a TMLoader profile, so the list stayed empty).
+- Horizon Client on ESWC, Sunrise and Original: install and update put in every module plugin of the package
+  (Autosave, Controller fix, WR Hunter and the others), through the same path as a single module install (same
+  backup, settings files kept). Before, only the loader and `host.dll` were written and each module needed its own
+  click. Mods stay opt-in. The install dialog shows one row per plugin folder.
+- Client bridge, WR Hunter replay download (`/v1/tmx/replay`): a `site` parameter (`tmnf`/`tmuf` or the Exchange
+  host name, anything else is refused) picks the Exchange the plugin's list came from. An empty or failed TMX
+  answer is tried once more on the same host; a 404 is passed on at once.
+- Tooltips: one tooltip window only, hidden when the main window closes or loses focus. Two first hovers at once
+  each built a window, and the extra one stayed on the desktop after closing (my test of 2026-11-30).
+- New look: game pages with tabs (Overview, Mods, Performance, Settings), calmer panels, a solid Play button and one
+  hero background; Home, News, Servers, Mods, Settings and Statistics rebuilt in the same style. The Horizon Client
+  card fits narrow windows.
+- Servers: the master server list (105 valid addresses) is bundled as seeds for the login-free server query; every
+  server that answers is shown, servers that answered before are asked first. A server the launcher's own query
+  already lists is not listed again from the hub.
+- Horizon Client first setup: after an install, pick the menu look (theme, fullscreen or window, background dim,
+  blur); the "Look" button on the game page card opens it again. On Linux the shared `host.json` is looked for inside
+  the Wine prefix.
+- TMX upload: TMLoader's `TmForever.exe` reports "tmnf" in TMUF too, so a TMUF-X track went to TMNF-X ("Could not
+  find a track"). On that answer the upload is tried once on the other Forever Exchange.
+- Performance: confirm buttons in the dialogs are primary buttons. A refused Cpu/Gpu synchro write (game running,
+  folder not writable) puts the select back to the stored value and says why.
+- Mods in a game folder only an admin may write (TMUF under Program Files): files are staged and copied in one
+  elevated step (one UAC prompt), then compared. A cancelled prompt changes nothing.
+- News: the own repositories (Horizon Client, Legacy Randomizer, Legacy Essentials, TM Horizon, TMX tools) are
+  followed; GitHub is asked for fresh releases once an hour. Default hub URL is the production hub; old GitHub Pages
+  URLs migrate on load.
+- Statistics: Trackmania (2020) is no longer counted as ManiaPlanet.
+- Name: exe version info and shortcuts say "TM Horizon Launcher"; the installer renames old "TM Horizon" shortcuts.
+- **Race the record** (TMNF and TMUF): a map in the download list of the Maps page gets a "Race the record" button when TMX has a record replay for it. It downloads the record replay (through the same one-request-per-second TMX gate as the in-game TMX browser), saves it as `<map> - <driver>.Replay.Gbx` under `Tracks\Replays\Downloaded\` in the game's user folder and opens it the way maps are opened on Forever: a running game gets it handed over, otherwise the game starts with it through TMLoader. The game then shows its own "Play against / Watch" dialog. Nothing is written into the game and no ghost is drawn by the launcher.
+
 ## 0.5.5 "Launcher Preview" (2026-11-24)
 
 Windows. The experimental Linux build stays at 0.5.3 for now. Built with `TMHUB_RELEASE_PREVIEW=1`. Release text:

@@ -6,7 +6,17 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub const DEFAULT_HUB_URL: &str = "https://cheatoskar.github.io/tm-hub/";
+/// The production hub (same host as hubindex::PRODUCTION_HUB, checked by a test). Read only for this app.
+pub const DEFAULT_HUB_URL: &str = "https://hub.tm-horizon.com/";
+/// Old default (GitHub Pages site that no longer exists); saved settings that still hold it move to the default.
+const LEGACY_HUB_URLS: [&str; 3] = ["https://cheatoskar.github.io/tm-hub", "https://cheatoskar.github.io/tm-horizon", "https://cheatoskar.github.io/tm-horizon-dev"];
+
+fn migrate_hub_url(s: &mut Settings) {
+    let u = s.hub_url.trim().trim_end_matches('/').to_ascii_lowercase();
+    if LEGACY_HUB_URLS.contains(&u.as_str()) {
+        s.hub_url = DEFAULT_HUB_URL.into();
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -176,8 +186,11 @@ impl Settings {
 /// `settings.broken-<time>.json` next to it (and the defaults are used), so nothing is lost.
 pub fn load(path: &Path) -> Settings {
     let Ok(text) = std::fs::read_to_string(path) else { return Settings::default() };
-    match serde_json::from_str(&text) {
-        Ok(s) => s,
+    match serde_json::from_str::<Settings>(&text) {
+        Ok(mut s) => {
+            migrate_hub_url(&mut s);
+            s
+        }
         Err(e) => {
             let keep = path.with_file_name(format!("settings.broken-{}.json", crate::fsx::stamp()));
             let _ = std::fs::copy(path, &keep);
@@ -199,6 +212,20 @@ pub fn file_in(config_dir: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_hub_url_moves_to_production() {
+        assert_eq!(DEFAULT_HUB_URL.trim_end_matches('/'), crate::hubindex::PRODUCTION_HUB.trim_end_matches('/'));
+        let t = tempfile::tempdir().unwrap();
+        let p = file_in(t.path());
+        for old in ["https://cheatoskar.github.io/tm-hub/", "https://cheatoskar.github.io/tm-hub", "https://cheatoskar.github.io/tm-horizon/"] {
+            std::fs::write(&p, format!(r#"{{"hubUrl":"{old}"}}"#)).unwrap();
+            assert_eq!(load(&p).hub_url, DEFAULT_HUB_URL, "{old}");
+        }
+        std::fs::write(&p, r#"{"hubUrl":"https://my.hub/"}"#).unwrap();
+        assert_eq!(load(&p).hub_url, "https://my.hub/", "own address stays");
+        assert_eq!(Settings::default().hub_url, DEFAULT_HUB_URL);
+    }
 
     #[test]
     fn roundtrip_and_defaults() {

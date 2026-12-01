@@ -1098,6 +1098,130 @@ pub fn set_menu_switch(host_root: &Path, id: &str, on: bool) -> Result<(), Strin
     fsx::write(&path, text.as_bytes())
 }
 
+// ------------------------------------------------------------------ look (ui.* keys of host.json)
+
+/// The in-game menu's look (client 0.3.3+, `ui.*` in host.json): `ui.theme` 0 Stadium / 1 Exchange /
+/// 2 Classic, `ui.menu_mode` 0 by theme / 1 fullscreen / 2 window, `ui.background` 0 light / 1 medium /
+/// 2 dark, `ui.blur` 1 on / 0 off. Defaults as in the client (overlay.cpp).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Look {
+    pub theme: i64,
+    pub menu_mode: i64,
+    pub background: i64,
+    pub blur: i64,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Look { theme: 0, menu_mode: 0, background: 1, blur: 1 }
+    }
+}
+
+impl Look {
+    fn valid(&self) -> bool {
+        (0..=2).contains(&self.theme) && (0..=2).contains(&self.menu_mode) && (0..=2).contains(&self.background) && (0..=1).contains(&self.blur)
+    }
+}
+
+/// Which file the client reads the `ui.*` keys from, and what is in it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LookState {
+    pub look: Look,
+    /// Any `ui.*` key is already there (the player or the launcher chose before).
+    pub configured: bool,
+    pub welcome_done: bool,
+    pub shared: bool,
+    pub path: String,
+}
+
+/// `%APPDATA%\Horizon Client\` (the client's setup root; tests set HORIZON_SETUP_DIR).
+pub fn setup_root() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("HORIZON_SETUP_DIR").filter(|d| !d.is_empty()) {
+        return Some(PathBuf::from(d));
+    }
+    dirs::config_dir().map(|d| d.join("Horizon Client"))
+}
+
+/// The setup root of the game whose client lives in `host_root`: inside a Wine prefix (Linux) the prefix user's
+/// `AppData/Roaming/Horizon Client`, because the client runs under Wine and writes there; otherwise `setup_root()`.
+/// `user` is the Linux user name (`$USER`), used to pick the prefix user.
+pub fn setup_root_for(host_root: &Path) -> Option<PathBuf> {
+    if std::env::var_os("HORIZON_SETUP_DIR").is_some_and(|d| !d.is_empty()) {
+        return setup_root();
+    }
+    if let Some(prefix) = crate::platform::wine::prefix_of(host_root) {
+        let user = std::env::var("USER").ok().filter(|u| !u.is_empty());
+        if let Some(r) = crate::platform::wine::app_data(&prefix, user.as_deref()) {
+            return Some(r.join("Horizon Client"));
+        }
+    }
+    setup_root()
+}
+
+fn json_int(v: &serde_json::Value) -> Option<i64> {
+    v.as_i64().or_else(|| v.as_f64().map(|n| n as i64)).or_else(|| v.as_bool().map(i64::from)).or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+}
+
+fn read_object(path: &Path) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let text = fsx::read_string(path)?;
+    match serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')) {
+        Ok(serde_json::Value::Object(m)) => Some(m),
+        _ => None,
+    }
+}
+
+/// The file the client reads `ui.*` from (hostcfg.cpp): a game without its own `settings\host.json` is a new
+/// install and starts on the shared setup; one with the file follows its `setup.shared` (missing = off).
+/// Without a setup root (no shared setup possible) always the game's own file.
+pub fn look_file(host_root: &Path, setup_root: Option<&Path>) -> (PathBuf, bool) {
+    let own = host_settings_path(host_root);
+    let Some(shared) = setup_root.map(|r| r.join("shared").join("host.json")) else { return (own, false) };
+    if !own.is_file() {
+        return (shared, true);
+    }
+    let on = read_object(&own).and_then(|m| m.get("setup.shared").and_then(json_int)).is_some_and(|n| n != 0);
+    if on { (shared, true) } else { (own, false) }
+}
+
+pub fn look_read(host_root: &Path, setup_root: Option<&Path>) -> LookState {
+    let (path, shared) = look_file(host_root, setup_root);
+    let obj = read_object(&path).unwrap_or_default();
+    let get = |k: &str, d: i64| obj.get(k).and_then(json_int).unwrap_or(d);
+    let def = Look::default();
+    LookState {
+        look: Look { theme: get("ui.theme", def.theme), menu_mode: get("ui.menu_mode", def.menu_mode), background: get("ui.background", def.background), blur: get("ui.blur", def.blur) },
+        configured: obj.keys().any(|k| k.starts_with("ui.")),
+        welcome_done: get("ui.welcomeDone", 0) != 0,
+        shared,
+        path: path.display().to_string(),
+    }
+}
+
+/// Merges the look (and `ui.welcomeDone` = 1, so the game's first-start screen stays away) into the file
+/// the client reads. Every other key stays, a missing file is created, the write is temp file + rename.
+/// A file that is not a JSON object is left alone. The caller makes sure the game is not running.
+pub fn look_write(host_root: &Path, setup_root: Option<&Path>, look: &Look) -> Result<PathBuf, String> {
+    if !look.valid() {
+        return Err("The look has a value out of range".into());
+    }
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (path, _) = look_file(host_root, setup_root);
+    let mut obj = if path.is_file() {
+        read_object(&path).ok_or_else(|| format!("{} is not a JSON object; set the look in the in-game menu", path.display()))?
+    } else {
+        serde_json::Map::new()
+    };
+    for (k, v) in [("ui.theme", look.theme), ("ui.menu_mode", look.menu_mode), ("ui.background", look.background), ("ui.blur", look.blur), ("ui.welcomeDone", 1)] {
+        obj.insert(k.into(), serde_json::Value::from(v));
+    }
+    let text = serde_json::to_string_pretty(&serde_json::Value::Object(obj)).map_err(|e| e.to_string())?;
+    fsx::write(&path, text.as_bytes())?;
+    Ok(path)
+}
+
 /// The user's own plugin choice for a scope; None = never switched (host defaults).
 pub fn enabled(data: &Path, scope: &str) -> Option<Vec<String>> {
     load_store(data).enabled.get(scope).cloned()
@@ -1202,6 +1326,33 @@ pub fn latest_log(host_root: &Path) -> Option<LogFile> {
 
 const PLUGIN_PREFIX_LEGACY: &str = "horizon/plugins/";
 const PLUGIN_PREFIX_TML: &str = "plugins/";
+
+/// The modules built into the Horizon Client; a client install or update puts all of them next to the
+/// core. Same list as HORIZON_MODULES in packages/shared/src/horizon.ts. Every other plugin id is a
+/// mod and stays opt-in.
+pub const HORIZON_MODULES: [&str; 10] = [
+    "eswc-autosave",
+    "input-display",
+    "wr-hunter",
+    "tmx-browser",
+    "scripts",
+    "performance",
+    "node-explorer",
+    "controller-hotplug",
+    "race-reader",
+    "tmx-upload",
+];
+
+/// The module plugins of a package (with a plugin.json) that go in with the core, in id order.
+fn module_plugins(pkg: &Package) -> Vec<String> {
+    pkg.plugins(PLUGIN_PREFIX_LEGACY).into_iter().filter(|(id, (_, meta))| meta.is_some() && HORIZON_MODULES.contains(&id.as_str())).map(|(id, _)| id).collect()
+}
+
+/// Files of the module plugins, as the install plan lists them.
+fn module_files(pkg: &Package) -> Vec<(String, Vec<u8>)> {
+    let mut plugins = pkg.plugins(PLUGIN_PREFIX_LEGACY);
+    module_plugins(pkg).into_iter().flat_map(|id| plugins.remove(&id).map(|(f, _)| f).unwrap_or_default()).collect()
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -1313,7 +1464,12 @@ pub fn prepare(dir: &Path, data: &Path, pkg: Package) -> Result<Plan, String> {
     for (r, _) in &core {
         legacy_target(dir, r)?;
     }
+    let modules = module_files(&pkg);
+    for (r, _) in &modules {
+        legacy_target(dir, r)?;
+    }
     let mut files = plan_files(Kind::Legacy, dir, &core);
+    files.extend(plan_files(Kind::Legacy, dir, &modules));
     let state = loader_state(dir);
     let loader_len = core.iter().find(|(r, _)| is_loader_rel(r)).map(|(_, b)| b.len() as u64);
     let chains = (state == "other" && !package_loader(dir, loader_len)).then(|| other_owner(dir));
@@ -1371,6 +1527,11 @@ pub fn apply(dir: &Path, data: &Path) -> Result<String, String> {
         if action == "new" || action == "replace" {
             put(Kind::Legacy, dir, rel, bytes)?;
         }
+    }
+    // The modules of the package go in with the core (a module removed earlier comes back on an update;
+    // my settings files stay). Mods are not touched.
+    for id in module_plugins(&pkg) {
+        install_plugin(Kind::Legacy, dir, data, &pkg, &id)?;
     }
     let old = read_record(&dir.join(HOST_DIR)).unwrap_or_default();
     let (previous_backup, previous_owner) = if owner.is_some() && b.is_some() { (b.clone(), owner.clone()) } else { (old.previous_backup.clone(), old.previous_owner.clone()) };
@@ -2082,6 +2243,92 @@ mod tests {
         assert_eq!(std::fs::read_to_string(host_settings_path(&root)).unwrap(), "[1,2]");
     }
 
+    fn json_of(p: &Path) -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn look_merge_keeps_foreign_keys() {
+        let t = tempfile::tempdir().unwrap();
+        let host = t.path().join("horizon");
+        std::fs::create_dir_all(host.join("settings")).unwrap();
+        let own = host_settings_path(&host);
+        std::fs::write(&own, "\u{feff}{\"bridge.key\":\"abc\",\"plugin.capture.enabled\":1,\"ui.theme\":2,\"setup.shared\":0}").unwrap();
+        let look = Look { theme: 1, menu_mode: 2, background: 2, blur: 0 };
+        assert_eq!(look_write(&host, None, &look).unwrap(), own);
+        let v = json_of(&own);
+        assert_eq!(v["bridge.key"], "abc");
+        assert_eq!(v["plugin.capture.enabled"], 1);
+        assert_eq!(v["setup.shared"], 0);
+        assert_eq!((v["ui.theme"].as_i64(), v["ui.menu_mode"].as_i64(), v["ui.background"].as_i64(), v["ui.blur"].as_i64(), v["ui.welcomeDone"].as_i64()), (Some(1), Some(2), Some(2), Some(0), Some(1)));
+        let st = look_read(&host, None);
+        assert_eq!(st.look, look);
+        assert!(st.configured && st.welcome_done && !st.shared);
+        // A broken file is not overwritten, a bad value is refused, no temp file is left behind.
+        std::fs::write(&own, "[1]").unwrap();
+        assert!(look_write(&host, None, &look).is_err());
+        assert_eq!(std::fs::read_to_string(&own).unwrap(), "[1]");
+        assert!(look_write(&host, None, &Look { theme: 3, ..look }).is_err());
+        assert_eq!(std::fs::read_dir(host.join("settings")).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn look_file_follows_the_clients_shared_setup_rule() {
+        let t = tempfile::tempdir().unwrap();
+        let host = t.path().join("horizon");
+        let root = t.path().join("Horizon Client");
+        let shared = root.join("shared").join("host.json");
+        let own = host_settings_path(&host);
+        // No own host.json: a new install, the client starts on the shared setup.
+        assert_eq!(look_file(&host, Some(&root)), (shared.clone(), true));
+        // Own file without setup.shared: stays on its own setup.
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        std::fs::write(&own, "{\"bridge.key\":\"k\"}").unwrap();
+        assert_eq!(look_file(&host, Some(&root)), (own.clone(), false));
+        std::fs::write(&own, "{\"setup.shared\":0}").unwrap();
+        assert_eq!(look_file(&host, Some(&root)), (own.clone(), false));
+        // setup.shared on (number, also as text): the shared file.
+        std::fs::write(&own, "{\"setup.shared\":1,\"bridge.key\":\"k\"}").unwrap();
+        assert_eq!(look_file(&host, Some(&root)), (shared.clone(), true));
+        std::fs::write(&own, "{\"setup.shared\":\"1\"}").unwrap();
+        assert_eq!(look_file(&host, Some(&root)), (shared.clone(), true));
+        // No setup root at all: always the game's own file.
+        assert_eq!(look_file(&host, None), (own.clone(), false));
+        // Writing with the shared setup on leaves the game's own file untouched.
+        std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
+        std::fs::write(&shared, "{\"bar\":0}").unwrap();
+        let before = std::fs::read_to_string(&own).unwrap();
+        look_write(&host, Some(&root), &Look::default()).unwrap();
+        assert_eq!(std::fs::read_to_string(&own).unwrap(), before);
+        let v = json_of(&shared);
+        assert_eq!(v["bar"], 0);
+        assert_eq!(v["ui.background"], 1);
+        assert!(look_read(&host, Some(&root)).shared);
+    }
+
+    #[test]
+    fn look_file_is_created_when_missing() {
+        let t = tempfile::tempdir().unwrap();
+        // New install with the shared setup: only the shared file appears, the game's own file stays
+        // absent (creating it would turn the install into an existing one that keeps its own setup).
+        let host = t.path().join("g1").join("horizon");
+        let root = t.path().join("Horizon Client");
+        let p = look_write(&host, Some(&root), &Look { theme: 2, menu_mode: 0, background: 0, blur: 1 }).unwrap();
+        assert_eq!(p, root.join("shared").join("host.json"));
+        assert_eq!(json_of(&p)["ui.theme"], 2);
+        assert!(!host_settings_path(&host).exists());
+        assert!(!look_read(&host, Some(&root)).look.eq(&Look::default()));
+        // No setup root: the game's own file and its settings folder are created.
+        let host2 = t.path().join("g2").join("horizon");
+        let p2 = look_write(&host2, None, &Look::default()).unwrap();
+        assert_eq!(p2, host_settings_path(&host2));
+        assert_eq!(json_of(&p2)["ui.welcomeDone"], 1);
+        // Nothing chosen yet reads as the client's defaults, not configured.
+        let st = look_read(&t.path().join("none"), None);
+        assert_eq!(st.look, Look::default());
+        assert!(!st.configured && !st.welcome_done);
+    }
+
     fn sandbox(tag: &str, exe: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
         let t = tempfile::tempdir().unwrap();
         let game = t.path().join("Game");
@@ -2299,7 +2546,11 @@ mod tests {
         assert_eq!(plan.chains.as_deref(), Some("ESWC Autosave"));
         assert!(plan.autosave_present);
         let paths: Vec<&str> = plan.files.iter().map(|f| f.path.as_str()).collect();
-        assert_eq!(paths, ["dinput8.chain.dll", "dinput8.dll", "horizon/host.dll", "horizon/host.ini"], "core only, plugins separately");
+        assert_eq!(
+            paths,
+            ["dinput8.chain.dll", "dinput8.dll", "horizon/host.dll", "horizon/host.ini", "horizon/plugins/eswc-autosave/plugin.json", "horizon/plugins/eswc-autosave/eswc-autosave.dll"],
+            "core and the module, not the mod"
+        );
         assert_eq!(plan.files[0].action, "chain");
         apply(&game, &data).unwrap();
         assert_eq!(std::fs::read(game.join("dinput8.dll")).unwrap(), b"horizon loader v1");
@@ -2372,6 +2623,57 @@ mod tests {
         remove_plugin(Kind::Legacy, &game, &data, "sample").unwrap();
         assert!(!game.join("horizon/plugins/sample").exists());
         assert!(list_backups(&root, &game).iter().any(|b| b.reason.contains("removing plugin sample")));
+    }
+
+    /// A package with the core, a few modules and two mods.
+    fn module_pkg(version: &str) -> Package {
+        let pj = |id: &str| format!(r#"{{"id":"{id}","name":"{id}","version":"1.0.0","games":31}}"#).into_bytes();
+        let mut files: Vec<(String, Vec<u8>)> = vec![
+            ("dinput8.dll".into(), b"loader".to_vec()),
+            ("horizon/host.dll".into(), format!("host {version}").into_bytes()),
+        ];
+        for id in ["eswc-autosave", "controller-hotplug", "game-settings-mod", "legacy-randomizer", "tmvs"] {
+            files.push((format!("horizon/plugins/{id}/plugin.json"), pj(id)));
+            files.push((format!("horizon/plugins/{id}/{id}.dll"), format!("MZ {id} {version}").into_bytes()));
+            files.push((format!("horizon/plugins/{id}/{id}.ini"), b"[default]".to_vec()));
+        }
+        Package { version: version.into(), source: "test".into(), files }
+    }
+
+    #[test]
+    fn client_install_and_update_put_in_every_module_but_no_mod() {
+        let (_t, game, data) = sandbox("modules", "TmNationsESWC.exe");
+        let plan = prepare(&game, &data, module_pkg("0.1.0")).unwrap();
+        let has = |id: &str| plan.files.iter().any(|f| f.path.starts_with(&format!("horizon/plugins/{id}/")));
+        assert!(has("eswc-autosave") && has("controller-hotplug"), "modules are in the plan");
+        assert!(!has("game-settings-mod") && !has("legacy-randomizer") && !has("tmvs"), "mods are not");
+        apply(&game, &data).unwrap();
+        for id in ["eswc-autosave", "controller-hotplug"] {
+            assert!(game.join(format!("horizon/plugins/{id}/plugin.json")).is_file(), "{id}");
+            assert!(game.join(format!("horizon/plugins/{id}/{id}.dll")).is_file(), "{id}");
+        }
+        for id in ["game-settings-mod", "legacy-randomizer", "tmvs"] {
+            assert!(!game.join(format!("horizon/plugins/{id}")).exists(), "{id}");
+        }
+        // The record lists the core only, so a removal of the client leaves the modules.
+        assert!(read_record(&game.join(HOST_DIR)).unwrap().files.iter().all(|f| !f.contains("plugins/")));
+
+        // Update: a module's ini stays, its dll is replaced with a backup, a removed module comes back,
+        // a mod I installed myself is left alone.
+        std::fs::write(game.join("horizon/plugins/eswc-autosave/eswc-autosave.ini"), b"[mine]").unwrap();
+        remove_plugin(Kind::Legacy, &game, &data, "controller-hotplug").unwrap();
+        install_plugin(Kind::Legacy, &game, &data, &module_pkg("0.1.0"), "tmvs").unwrap();
+        let plan = prepare(&game, &data, module_pkg("0.2.0")).unwrap();
+        let act = |p: &str| plan.files.iter().find(|f| f.path == p).unwrap().action.clone();
+        assert_eq!(act("horizon/plugins/eswc-autosave/eswc-autosave.ini"), "keep");
+        assert_eq!(act("horizon/plugins/eswc-autosave/eswc-autosave.dll"), "replace");
+        assert_eq!(act("horizon/plugins/controller-hotplug/plugin.json"), "new");
+        apply(&game, &data).unwrap();
+        assert_eq!(std::fs::read(game.join("horizon/plugins/eswc-autosave/eswc-autosave.ini")).unwrap(), b"[mine]");
+        assert_eq!(std::fs::read(game.join("horizon/plugins/eswc-autosave/eswc-autosave.dll")).unwrap(), b"MZ eswc-autosave 0.2.0");
+        assert_eq!(std::fs::read(game.join("horizon/plugins/controller-hotplug/controller-hotplug.dll")).unwrap(), b"MZ controller-hotplug 0.2.0", "a removed module is back");
+        assert_eq!(std::fs::read(game.join("horizon/plugins/tmvs/tmvs.dll")).unwrap(), b"MZ tmvs 0.1.0", "mods are not updated with the client");
+        assert!(list_backups(&backup_root(&data), &game).iter().any(|b| b.reason == "before plugin eswc-autosave" && b.files.iter().any(|f| f.ends_with("eswc-autosave.dll"))));
     }
 
     #[test]
@@ -2685,5 +2987,23 @@ mod tests {
             Ok((v, p)) => println!("tmloader {} at {}", p.version, v.display()),
             Err(e) => println!("tmloader: {e}"),
         }
+    }
+
+    #[test]
+    fn setup_root_inside_a_wine_prefix_is_the_prefix_roaming_folder() {
+        let t = tempfile::tempdir().unwrap();
+        let prefix = t.path().join("pfx");
+        let host = prefix.join("drive_c/users/steamuser/AppData/Local/TMLoader/Horizon");
+        let roaming = prefix.join("drive_c/users/steamuser/AppData/Roaming");
+        std::fs::create_dir_all(&host).unwrap();
+        std::fs::create_dir_all(&roaming).unwrap();
+        assert_eq!(setup_root_for(&host), Some(roaming.join("Horizon Client")));
+        // the shared host.json is found there
+        std::fs::create_dir_all(roaming.join("Horizon Client/shared")).unwrap();
+        std::fs::write(roaming.join("Horizon Client/shared/host.json"), r#"{"ui.theme":1}"#).unwrap();
+        let s = look_read(&host, setup_root_for(&host).as_deref());
+        assert!(s.shared && s.look.theme == 1, "{s:?}");
+        // a folder outside any prefix falls back to the normal setup root
+        assert_eq!(setup_root_for(t.path()), setup_root());
     }
 }

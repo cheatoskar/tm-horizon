@@ -65,6 +65,35 @@ export function fmtRace(ms: number | null, family: string): string {
 const sumSeconds = (g: GameCard) => Object.values(g.seconds).reduce((a, b) => a + b, 0) + (g.beforeSeconds ?? 0);
 const utcDay = (d: Date) => d.toISOString().slice(0, 10);
 
+/** Loading state: the shape of the finished page (tiles, tabs, calendar, two charts, a list), shimmering. */
+function StatsSkeleton({ label }: { label: string }) {
+  const bar = (w: number, h = 12) => <span className="skel" style={{ width: w + '%', height: h }} />;
+  return (
+    <div className="st-skel" role="status" aria-busy="true" aria-label={label}>
+      <div className="st-skel-tiles">{[0, 1, 2, 3, 4].map((i) => <span className="skel st-skel-tile" key={i} />)}</div>
+      <div className="st-skel-tabs">{bar(9, 14)}{bar(9, 14)}</div>
+      <div className="st-skel-sec">
+        <div className="st-skel-head">{bar(14, 20)}<div className="grow" />{bar(8, 10)}</div>
+        <span className="skel st-skel-block" style={{ height: 150 }} />
+      </div>
+      <div className="st-skel-two">
+        {[0, 1].map((i) => (
+          <div className="st-skel-sec" key={i}>
+            <div className="st-skel-head">{bar(28, 20)}<div className="grow" />{bar(14, 10)}</div>
+            <span className="skel st-skel-block" style={{ height: 170 }} />
+          </div>
+        ))}
+      </div>
+      <div className="st-skel-sec">
+        <div className="st-skel-head">{bar(16, 20)}</div>
+        {[0, 1, 2, 3].map((i) => (
+          <div className="st-skel-row" key={i}><span className="skel" style={{ width: 64, height: 36, borderRadius: 8 }} />{bar(30 - i * 3, 12)}<div className="grow" />{bar(8, 12)}</div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /** Width of an element, kept up to date (charts are drawn at their real width, text keeps its size). */
 function useWidth(dep: unknown): [React.RefObject<HTMLDivElement>, number] {
   const box = useRef<HTMLDivElement>(null);
@@ -82,11 +111,10 @@ function useWidth(dep: unknown): [React.RefObject<HTMLDivElement>, number] {
 /** Section heading with the data source behind an info icon instead of a paragraph under every chart. */
 function Head({ title, sub, note, children }: { title: string; sub?: string; note?: string; children?: React.ReactNode }) {
   return (
-    <div className="st-head">
-      <div className="st-head-text">
-        <h2>{title}{note && <span className="st-info" title={note} aria-label={note} tabIndex={0}><Info size={14} /></span>}</h2>
-        {sub && <span className="dim small">{sub}</span>}
-      </div>
+    <div className="st-head hd-sec">
+      <h2>{title}{note && <span className="st-info" title={note} aria-label={note} tabIndex={0}><Info size={14} /></span>}</h2>
+      <div className="grow" />
+      {sub && <span className="hd-meta">{sub}</span>}
       {children && <div className="row-btns">{children}</div>}
     </div>
   );
@@ -168,7 +196,7 @@ function Calendar({ runDays, days }: { runDays: RunDay[]; days: Day[] }) {
   const level = (v: number) => (v <= 0 ? 0 : v <= steps[0] ? 1 : v <= steps[1] ? 2 : v <= steps[2] ? 3 : 4);
   const cols = (data.at(-1)?.col ?? 52) + 1;
   const L = 30, T = 18;
-  const cell = Math.max(9, Math.min(15, Math.floor((width - L) / cols) - 3));
+  const cell = Math.max(9, Math.min(22, Math.floor((width - L) / cols) - 3));
   const gap = 3, pitch = cell + gap;
   const W = L + cols * pitch, H = T + 7 * pitch;
   const monthName = (d: string) => new Intl.DateTimeFormat(locale, { month: 'short', timeZone: 'UTC' }).format(new Date(d + 'T00:00:00Z'));
@@ -180,7 +208,7 @@ function Calendar({ runDays, days }: { runDays: RunDay[]; days: Day[] }) {
   const active = data.filter((c) => val(c) > 0).length;
   const h = hover != null ? data[hover.i] : null;
   return (
-    <section className="st-sec">
+    <section className="st-sec panel">
       <Head title={t('stats2.calendar')} note={metric === 'runs' ? t('stats.noteMonths') : t('stats.noteDays', { since: '' })}
         sub={metric === 'runs' ? t('stats2.calSubRuns', { runs: totalRuns.toLocaleString(locale), days: active }) : t('stats2.calSubTime', { time: fmt(totalSecs), days: active })}>
         <div className="seg small-seg" role="radiogroup" aria-label={t('stats2.calendar')}>
@@ -253,13 +281,13 @@ function PlayChart({ days, since }: { days: Day[]; since: string }) {
   const every = range === 30 ? 7 : range === 90 ? 14 : 8;
   const hoverLabel = (i: number) => (range === 52 ? t('stats2.weekOf', { date: label(series[i].key) }) : label(series[i].key));
   return (
-    <section className="st-sec">
+    <section className="st-sec panel">
       <Head title={range === 52 ? t('stats2.perWeek') : t('stats.perDay')} note={t('stats.noteDays', { since })}
         sub={range === 52 ? t('stats2.perWeekSub', { total: fmt(total) }) : t('stats.perDaySub2', { days: range, total: fmt(total) })}>
         <div className="seg small-seg" role="radiogroup" aria-label={t('stats.perDay')}>
           {([30, 90, 52] as const).map((r) => <button key={r} role="radio" aria-checked={range === r} className={range === r ? 'on' : ''} onClick={() => setRange(r)}>{r === 52 ? t('stats2.range52w') : t('stats.range' + r)}</button>)}
         </div>
-        {total > 0 && <button className="btn ghost sm" aria-pressed={table} onClick={() => setTable(!table)} title={table ? t('stats.chart') : t('stats.table')}>{table ? <BarChart3 size={14} /> : <Table2 size={14} />}</button>}
+        {total > 0 && <button className="btn ghost sm st-iconbtn" aria-pressed={table} onClick={() => setTable(!table)} title={table ? t('stats.chart') : t('stats.table')}>{table ? <BarChart3 size={14} /> : <Table2 size={14} />}</button>}
       </Head>
       {total === 0 && <p className="dim small st-empty">{t('stats.noSessions2', { days: range === 52 ? 364 : range, since })}</p>}
       {total > 0 && !table && (
@@ -273,7 +301,7 @@ function PlayChart({ days, since }: { days: Day[]; since: string }) {
                 <g key={s.key}>
                   {s.total > 0 && <rect className={'st-bar' + (hover === i ? ' on' : '')} x={x} y={y(s.total)} width={bw} height={h} rx={Math.min(3, bw / 2)} />}
                   <rect x={L + i * slot} y={0} width={slot} height={H - B} fill="transparent" onMouseEnter={() => setHover(i)} />
-                  {(i % every === every - 1 || i === series.length - 1) && <text x={L + i * slot + slot / 2} y={H - 6} className="st-axis" textAnchor="middle">{label(s.key)}</text>}
+                  {((i % every === every - 1 && i < series.length - 3) || i === series.length - 1) && <text x={L + i * slot + slot / 2} y={H - 6} className="st-axis" textAnchor="middle">{label(s.key)}</text>}
                 </g>
               );
             })}
@@ -323,7 +351,7 @@ function MonthChart({ timeline }: { timeline: Month[] }) {
   const label = (m: string) => new Intl.DateTimeFormat(locale, { month: 'short', timeZone: 'UTC' }).format(new Date(m + '-01T00:00:00Z'));
   const full = (m: string) => new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(m + '-01T00:00:00Z'));
   return (
-    <section className="st-sec">
+    <section className="st-sec panel">
       <Head title={t('stats.perMonth')} note={t('stats.noteMonths')} sub={t('stats.perMonthSub', { runs: total, pbs })}>
         <div className="st-legend small"><span><i className="st-key runs" />{t('stats.runs')}</span><span><i className="st-key pbs" />{t('stats.newPbs')}</span></div>
       </Head>
@@ -451,7 +479,7 @@ function TopMaps({ maps }: { maps: MapRow[] }) {
   }, [top]);
   const max = Math.max(...top.map((m) => m.runs), 1);
   return (
-    <section className="st-sec">
+    <section className="st-sec panel">
       <Head title={t('stats.topMaps')} note={t('stats.noteTop')} />
       {top.length === 0 ? <p className="dim small st-empty">{t('stats.noRuns')}</p> : (
         <ol className="st-topgrid">
@@ -494,7 +522,7 @@ function MapTable({ maps, fam }: { maps: MapRow[]; fam: string }) {
   const [q, setQ] = useState(() => { const x = statsIntent.q; statsIntent.q = ''; return x; });
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'lastAt', desc: true });
   const [clean, setClean] = useState(false);
-  const [limit, setLimit] = useState(100);
+  const [limit, setLimit] = useState(25);
   const families = [...new Set(maps.map((m) => m.family))];
   const hasHost = maps.some((m) => m.finishes != null || m.starts != null);
   const rows = useMemo(() => tableRows(maps, { fam, q, clean, sort }, stripTm), [maps, fam, q, clean, sort]);
@@ -508,7 +536,7 @@ function MapTable({ maps, fam }: { maps: MapRow[]; fam: string }) {
   const date = (ms: number) => new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(ms));
   const showGame = !fam && families.length > 1;
   return (
-    <section className="st-sec">
+    <section className="st-sec panel">
       <Head title={t('stats.perMap')} sub={tp('stats.nMaps', rows.length)} note={t('stats.noteMaps')}>
         <button className={'fchip' + (clean ? ' on' : '')} aria-pressed={clean} title={t('stats.cleanTip')} onClick={() => setClean(!clean)}>{t('stats.cleanOnly')}</button>
         <input className="text-in" type="search" placeholder={t('stats.search')} aria-label={t('stats.search')} value={q} onChange={(e) => setQ(e.target.value)} />
@@ -543,7 +571,7 @@ function MapTable({ maps, fam }: { maps: MapRow[]; fam: string }) {
           </tbody>
         </table>
       </div>
-      {rows.length > limit && <button className="btn ghost sm st-more" onClick={() => setLimit(limit + 200)}>{t('stats.more')}</button>}
+      {rows.length > limit && <button className="btn ghost sm st-more" onClick={() => setLimit(limit + 50)}>{t('stats.more')}</button>}
     </section>
   );
 }
@@ -573,6 +601,7 @@ export function Stats({ initial }: { initial?: string }) {
     const c = rep?.copies?.find((x) => x.id === copy);
     if (copy && c && f && c.family !== f) pickCopy('');
   };
+  const [tab, setTab] = useState<'overview' | 'maps'>('overview');
   const choices = copyChoices(rep?.copies ?? [], fam);
   // The first report comes from the cache right away; while the background parse runs, ask again.
   useEffect(() => {
@@ -617,18 +646,33 @@ export function Stats({ initial }: { initial?: string }) {
       </div>
       {!isNative && <p className="dim">{t('stats.preview')}</p>}
       {err && <p className="warn small">{err}</p>}
-      {isNative && !rep && !err && <p className="dim"><Loader2 size={16} className="spin" /> {t('stats.reading')}</p>}
-      {rep && rep.games.length === 0 && <section className="st-sec"><p className="dim">{rep.indexing ? t('stats.firstRun') : t('stats.empty')}</p></section>}
+      {isNative && !rep && !err && <StatsSkeleton label={t('stats.reading')} />}
+      {rep && rep.games.length === 0 && <section className="st-sec panel"><p className="dim">{rep.indexing ? t('stats.firstRun') : t('stats.empty')}</p></section>}
       {rep && view && rep.games.length > 0 && (
         <>
           <GameTiles games={rep.games} fam={fam} setFam={pickFam} />
-          <Calendar runDays={view.runDays} days={view.days} />
-          <div className="st-two">
-            <MonthChart timeline={view.timeline} />
-            <PlayChart days={view.days} since={since} />
+          <div className="st-tabs" role="tablist">
+            {([['overview', t('stats.tabOverview')], ['maps', t('stats.tabMaps')]] as const).map(([k, label]) => (
+              <button key={k} role="tab" aria-selected={tab === k} className={'st-tab' + (tab === k ? ' on' : '')} onClick={() => setTab(k)}>
+                {label}{k === 'maps' && <span className="st-tab-n">{view.maps.length}</span>}
+              </button>
+            ))}
           </div>
-          <TopMaps maps={view.maps} />
-          {view.maps.length > 0 && <MapTable maps={view.maps} fam={fam} />}
+          {tab === 'overview' && (
+            <>
+              <Calendar runDays={view.runDays} days={view.days} />
+              <div className="st-two">
+                <MonthChart timeline={view.timeline} />
+                <PlayChart days={view.days} since={since} />
+              </div>
+            </>
+          )}
+          {tab === 'maps' && (
+            <>
+              <TopMaps maps={view.maps} />
+              {view.maps.length > 0 && <MapTable maps={view.maps} fam={fam} />}
+            </>
+          )}
           <p className="dim small st-foot">{t('stats.noteCards', { since })} {t('stats.foot2', { files: rep.files, foreign: rep.foreign, dupes: rep.duplicates })}</p>
         </>
       )}

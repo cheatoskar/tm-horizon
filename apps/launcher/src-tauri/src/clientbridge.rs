@@ -49,6 +49,21 @@ pub fn site_host(code: &str) -> Option<&'static str> {
     })
 }
 
+/// Extra wait before the second replay try (the TMX gate already keeps a second between requests).
+#[cfg(not(test))]
+const REPLAY_RETRY_WAIT: Duration = Duration::from_millis(500);
+#[cfg(test)]
+const REPLAY_RETRY_WAIT: Duration = Duration::from_millis(0);
+
+/// The `site` of a replay request: a game code or full host name of one of the two exchanges, nothing else.
+fn replay_site(s: &str) -> Option<&'static str> {
+    match s {
+        "tmnf" | "tmnf.exchange" => Some("tmnf.exchange"),
+        "tmuf" | "tmuf.exchange" => Some("tmuf.exchange"),
+        _ => None,
+    }
+}
+
 pub const TAGS: [&str; 19] = [
     "Race", "Stunt", "Maze", "Offroad", "Multilap", "FullSpeed", "LOL", "Tech", "SpeedTech", "RPG", "PressForward", "Trial", "Grass", "Story", "Nascar",
     "Speedfun", "Endurance", "Altered Nadeo", "Transitional",
@@ -831,19 +846,78 @@ impl Bridge {
         Answer::json(200, out)
     }
 
-    fn replay(&self, game: &str, id: i64) -> Answer {
-        // the record replay comes from the site the record lookup found (cached), else the game's own
-        let host = {
-            let i = self.inner.lock().unwrap();
-            i.records.values().find(|(_, v)| v.get("replayId").and_then(|r| r.as_i64()) == Some(id)).and_then(|(_, v)| v.get("site").and_then(|s| s.as_str()).map(String::from))
+    /// The top `count` replays of a map on TMX (fastest first, one per driver): rank, time, driver, replay id.
+    /// TMX has no total for it, `more` says whether the list goes on.
+    fn records(&self, game: &str, uid: &str, count: usize) -> Answer {
+        if uid.is_empty() || uid.len() > 40 || !uid.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+            return Answer::err(400, "uid missing");
         }
-        .or_else(|| site_host(game).map(String::from));
+        let count = count.clamp(1, 10);
+        let key = format!("list|{game}|{uid}|{count}");
+        let now = now_ms();
+        if let Some((at, v)) = self.inner.lock().unwrap().records.get(&key) {
+            if *at + 600_000 > now {
+                return Answer::json(200, v.clone());
+            }
+        }
+        let sites: Vec<&str> = match game {
+            "tmnf" => vec!["tmnf.exchange", "tmuf.exchange"],
+            "tmuf" => vec!["tmuf.exchange", "tmnf.exchange"],
+            g => site_host(g).into_iter().collect(),
+        };
+        let mut answered = false;
+        let mut out = json!({ "ok": true, "found": false, "records": [] });
+        for host in sites {
+            let Ok(v) = self.tmx.get_json(&format!("https://{host}/api/tracks?uid={uid}&fields=TrackId")) else { continue };
+            answered = true;
+            let Some(track) = v.get("Results").and_then(|r| r.as_array()).and_then(|r| r.first()).and_then(|t| t.get("TrackId")).and_then(|x| x.as_i64()) else { continue };
+            // a driver can have several replays: ask for more than needed and keep the fastest of each
+            let url = format!("https://{host}/api/replays?trackId={track}&count={}&fields=ReplayId,ReplayTime,User.Name,User.UserId", (count * 6).min(40));
+            let Ok(r) = self.tmx.get_json(&url) else {
+                answered = false;
+                continue;
+            };
+            answered = true;
+            let (records, more) = records_from(&r, count);
+            out = json!({ "ok": true, "found": !records.is_empty(), "site": host, "trackId": track, "more": more, "records": records });
+            break;
+        }
+        if !answered {
+            return Answer::err(502, "TMX did not answer");
+        }
+        self.inner.lock().unwrap().records.insert(key, (now, out.clone()));
+        Answer::json(200, out)
+    }
+
+    fn replay(&self, game: &str, site: &str, id: i64) -> Answer {
+        // an explicit site (the exchange the plugin's list came from) wins; only the two exchanges are allowed
+        let explicit = if site.is_empty() { None } else { Some(replay_site(site)) };
+        let host = match explicit {
+            Some(None) => return Answer::err(400, "unknown site"),
+            Some(Some(h)) => Some(h.to_string()),
+            // else the site the record lookup found (cached), else the game's own
+            None => {
+                let i = self.inner.lock().unwrap();
+                i.records.values().find(|(_, v)| replay_in(v, id)).and_then(|(_, v)| v.get("site").and_then(|s| s.as_str()).map(String::from))
+            }
+            .or_else(|| site_host(game).map(String::from)),
+        };
         let Some(host) = host else { return Answer::err(400, "unknown game") };
-        match self.tmx.get_bytes(&format!("https://{host}/recordgbx/{id}"), MAX_MAP) {
-            Ok(b) if b.starts_with(b"GBX") => Answer::bytes("application/octet-stream", b),
-            Ok(_) => Answer::err(502, "TMX did not send a replay"),
-            Err(e) => Answer::err(502, &e),
+        let url = format!("https://{host}/recordgbx/{id}");
+        // TMX sometimes answers 200 with an empty body or fails once: try the same host a second time
+        let mut last = Answer::err(502, "TMX did not send a replay");
+        for attempt in 0..2 {
+            if attempt > 0 {
+                std::thread::sleep(REPLAY_RETRY_WAIT);
+            }
+            match self.tmx.get_bytes(&url, MAX_MAP) {
+                Ok(b) if b.starts_with(b"GBX") => return Answer::bytes("application/octet-stream", b),
+                Ok(_) => last = Answer::err(502, "TMX did not send a replay"),
+                Err(e) if e.contains("404") => return Answer::err(404, "replay not found"),
+                Err(e) => last = Answer::err(502, &e),
+            }
         }
+        last
     }
 
     /// Answers one request (the HTTP server calls it on a connection thread).
@@ -886,8 +960,15 @@ impl Bridge {
                 Some(_) => self.record(game, r.query.get("uid").map(String::as_str).unwrap_or("")),
                 None => Answer::err(400, "unknown game"),
             },
+            ("GET", "/v1/tmx/records") => match site {
+                Some(_) => {
+                    let count = r.query.get("count").and_then(|c| c.parse::<usize>().ok()).unwrap_or(5).clamp(1, 10);
+                    self.records(game, r.query.get("uid").map(String::as_str).unwrap_or(""), count)
+                }
+                None => Answer::err(400, "unknown game"),
+            },
             ("GET", "/v1/tmx/replay") => match id {
-                Some(i) => self.replay(game, i),
+                Some(i) => self.replay(game, r.query.get("site").map(String::as_str).unwrap_or(""), i),
                 None => Answer::err(400, "id needed"),
             },
             _ => Answer::err(404, "not found"),
@@ -896,6 +977,40 @@ impl Bridge {
 }
 
 // ------------------------------------------------------------------ the server
+
+/// The top `count` replays out of a TMX `replays` answer, fastest first, one per driver (their fastest).
+/// The bool: there are more replays than were listed.
+fn records_from(v: &Value, count: usize) -> (Vec<Value>, bool) {
+    let mut seen: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    let mut rows: Vec<(i64, i64, String, String)> = Vec::new();
+    for r in v.get("Results").and_then(|r| r.as_array()).into_iter().flatten() {
+        let (Some(id), Some(time)) = (r.get("ReplayId").and_then(|x| x.as_i64()), r.get("ReplayTime").and_then(|x| x.as_i64())) else { continue };
+        let name = r.pointer("/User/Name").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let who = r.pointer("/User/UserId").and_then(|x| x.as_i64()).map(|u| u.to_string()).unwrap_or_else(|| name.clone());
+        rows.push((time, id, name, who));
+    }
+    // TMX sends them fastest first; sorting again keeps that if it ever does not (stable: ties keep TMX's order)
+    rows.sort_by_key(|r| r.0);
+    for (time, id, name, who) in rows {
+        if seen.contains(&who) {
+            continue;
+        }
+        seen.push(who);
+        out.push(json!({ "rank": out.len() + 1, "time": time, "player": name, "replayId": id }));
+        if out.len() == count {
+            break;
+        }
+    }
+    let more = v.get("More").and_then(|m| m.as_bool()).unwrap_or(false) || out.len() == count;
+    (out, more)
+}
+
+/// True when a cached record or list answer holds this replay id.
+fn replay_in(v: &Value, id: i64) -> bool {
+    v.get("replayId").and_then(|r| r.as_i64()) == Some(id)
+        || v.get("records").and_then(|r| r.as_array()).is_some_and(|a| a.iter().any(|x| x.get("replayId").and_then(|r| r.as_i64()) == Some(id)))
+}
 
 pub struct Server {
     pub port: u16,
@@ -1119,6 +1234,16 @@ mod tests {
     impl Tmx for Fake {
         fn get_json(&self, url: &str) -> Result<Value, String> {
             self.calls.lock().unwrap().push(url.to_string());
+            if url.contains("/api/replays") {
+                // driver 9 twice (the second one slower), a driver without a name
+                return Ok(json!({"More": true, "Results": [
+                    {"ReplayId": 201, "ReplayTime": 24420, "User": {"Name": "$o$f00Wr", "UserId": 9}},
+                    {"ReplayId": 202, "ReplayTime": 24500, "User": {"Name": "Wr", "UserId": 9}},
+                    {"ReplayId": 203, "ReplayTime": 24600, "User": {"Name": "Two", "UserId": 2}},
+                    {"ReplayId": 204, "ReplayTime": 24700, "User": {"Name": "Three", "UserId": 3}},
+                    {"ReplayId": 205, "ReplayTime": 24800, "User": {"UserId": 4}}
+                ]}));
+            }
             if url.contains("uid=") {
                 if url.contains("tmnf.exchange") {
                     return Ok(json!({"More": false, "Results": []}));
@@ -1137,6 +1262,17 @@ mod tests {
                 return Ok(vec![0xFF, 0xD8, 0xFF, 0xE0, 1, 2]);
             }
             if url.contains("missing") {
+                return Err("HTTP 404".into());
+            }
+            if url.contains("/recordgbx/9001") {
+                // empty body the first time, a replay the second time
+                let n = self.calls.lock().unwrap().iter().filter(|c| c.contains("/recordgbx/9001")).count();
+                return Ok(if n < 2 { vec![] } else { b"GBX rest".to_vec() });
+            }
+            if url.contains("/recordgbx/9002") {
+                return Ok(vec![]);
+            }
+            if url.contains("/recordgbx/9003") {
                 return Err("HTTP 404".into());
             }
             Ok(b"GBX\x06\x00rest".to_vec())
@@ -1264,6 +1400,63 @@ mod tests {
         assert_eq!(a.status, 200);
         assert_eq!(b.answer(&req("GET", "/v1/tmx/record?game=tmnf&uid=bad%20uid", &key, "")).status, 400);
         assert_eq!(b.answer(&req("GET", "/v1/tmx/thumb?game=tmnf", &key, "")).status, 400);
+    }
+
+    #[test]
+    fn replay_site_and_retry() {
+        let b = bridge();
+        let key = paired(&b);
+        // an explicit site works by code or host name; anything else is refused
+        assert_eq!(b.answer(&req("GET", "/v1/tmx/replay?game=tmnf&site=tmuf&id=5", &key, "")).status, 200);
+        assert_eq!(b.answer(&req("GET", "/v1/tmx/replay?game=tmnf&site=tmuf.exchange&id=5", &key, "")).status, 200);
+        assert_eq!(b.answer(&req("GET", "/v1/tmx/replay?game=tmnf&site=evil.example&id=5", &key, "")).status, 400);
+        assert_eq!(b.answer(&req("GET", "/v1/tmx/replay?game=tmnf&site=tmn&id=5", &key, "")).status, 400);
+        // an empty body once is retried on the same host
+        assert_eq!(b.answer(&req("GET", "/v1/tmx/replay?game=tmnf&site=tmuf&id=9001", &key, "")).status, 200);
+        // empty twice: 502; a 404 is passed on without a retry
+        assert_eq!(b.answer(&req("GET", "/v1/tmx/replay?game=tmnf&id=9002", &key, "")).status, 502);
+        assert_eq!(b.answer(&req("GET", "/v1/tmx/replay?game=tmnf&id=9003", &key, "")).status, 404);
+    }
+
+    #[test]
+    fn top_records_one_per_driver() {
+        let b = bridge();
+        let key = paired(&b);
+        let a = b.answer(&req("GET", "/v1/tmx/records?game=tmnf&uid=abcDEF123&count=3", &key, ""));
+        assert_eq!(a.status, 200);
+        let v: Value = serde_json::from_slice(&a.body).unwrap();
+        assert_eq!((v["found"].as_bool(), v["site"].as_str()), (Some(true), Some("tmuf.exchange")), "falls back to tmuf.exchange");
+        let r = v["records"].as_array().unwrap();
+        assert_eq!(r.len(), 3, "count limits the list");
+        assert_eq!((r[0]["rank"].as_i64(), r[0]["time"].as_i64(), r[0]["replayId"].as_i64()), (Some(1), Some(24420), Some(201)));
+        assert_eq!(r[1]["replayId"], 203, "the driver's second replay is skipped");
+        assert_eq!(r[2]["rank"], 3);
+        assert_eq!(v["more"], true);
+        // default 5: the fake has four drivers, the one without a name stays in the list
+        let v: Value = serde_json::from_slice(&b.answer(&req("GET", "/v1/tmx/records?game=tmnf&uid=abcDEF123", &key, "")).body).unwrap();
+        assert_eq!(v["records"].as_array().unwrap().len(), 4);
+        assert_eq!(v["records"][3]["player"], "");
+        // a replay from the list downloads from the site the list came from
+        assert_eq!(b.answer(&req("GET", "/v1/tmx/replay?game=tmnf&id=203", &key, "")).status, 200);
+        // validation like /v1/tmx/record
+        assert_eq!(b.answer(&req("GET", "/v1/tmx/records?game=tmnf&uid=bad%20uid", &key, "")).status, 400);
+        assert_eq!(b.answer(&req("GET", "/v1/tmx/records?game=tmnf", &key, "")).status, 400);
+        assert_eq!(b.answer(&req("GET", "/v1/tmx/records?game=nope&uid=abc", &key, "")).status, 400);
+        assert_eq!(b.answer(&req("GET", "/v1/tmx/records?game=tmnf&uid=abc", "", "")).status, 401);
+    }
+
+    #[test]
+    fn records_from_tmx_answer() {
+        let v = json!({"More": false, "Results": [
+            {"ReplayId": 1, "ReplayTime": 300, "User": {"Name": "b", "UserId": 2}},
+            {"ReplayId": 2, "ReplayTime": 100, "User": {"Name": "a", "UserId": 1}},
+            {"ReplayId": 3, "ReplayTime": 200, "User": {"Name": "a2", "UserId": 1}},
+            {"ReplayTime": 50}
+        ]});
+        let (r, more) = records_from(&v, 5);
+        assert_eq!(r.iter().map(|x| x["replayId"].as_i64().unwrap()).collect::<Vec<_>>(), vec![2, 1]);
+        assert!(!more);
+        assert!(records_from(&json!({}), 5).0.is_empty());
     }
 
     #[test]

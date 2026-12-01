@@ -108,6 +108,8 @@ test('github: release choice and repository list', () => {
   assert.deepEqual(twinkie.catalogIds, ['twinkie-forever']);
   assert.ok(repos.some((x) => x.repo === 'a/b'));
   assert.ok(!repos.some((x) => x.repo === 'TwinkieTweaks'));
+  const own = collectRepos(cat, ['cheatoskar/horizon-client'], { 'cheatoskar/horizon-client': ['tmnf', 'eswc'] });
+  assert.deepEqual(own.find((x) => x.repo === 'cheatoskar/horizon-client')!.games, ['tmnf', 'eswc']);
 });
 
 // ------------------------------------------------------------- TMX

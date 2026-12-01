@@ -9,7 +9,7 @@ import { tn, tp, useT } from '../i18n';
 import '../styles-media.css';
 
 interface Folder { game: string; kind: string; path: string; exists: boolean }
-interface Item { path: string; name: string; kind: 'image' | 'video'; game: string; source: string; size: number; modified: string | null; folder: string; preview: boolean }
+export interface Item { path: string; name: string; kind: 'image' | 'video'; game: string; source: string; size: number; modified: string | null; folder: string; preview: boolean }
 interface Listing { folders: Folder[]; items: Item[] }
 interface DeleteResult { deleted: number; failed: { path: string; error: string }[] }
 
@@ -38,7 +38,7 @@ function NoPreview({ name }: { name: string }) {
 }
 
 // Grid picture: a small JPEG made by the app (the originals are up to 11 MB each), loaded once the card is near the view.
-function Thumb({ item }: { item: Item }) {
+export function Thumb({ item }: { item: Item }) {
   const [src, setSrc] = useState(() => readyThumb(item));
   const [bad, setBad] = useState(() => thumbFailed(item));
   useEffect(() => {

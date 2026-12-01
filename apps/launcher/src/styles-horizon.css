@@ -14,6 +14,23 @@
 .hh-logtext { max-height: 260px; overflow: auto; margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: rgba(0, 0, 0, 0.25); font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
 .setrow-inline { display: inline-flex; align-items: center; gap: 8px; }
 .eswc-plan .check { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+/* Install dialog: TMLoader profiles as full rows first, the files folded into one line below. */
+.hh-pick-h { margin: 0 0 8px; font-size: 13.5px; font-weight: 600; color: var(--fg); }
+.hh-picks { display: flex; flex-direction: column; gap: 6px; margin: 0 0 14px; max-height: 260px; overflow: auto; }
+.hh-pick { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 14px; border-radius: var(--r-sm); border: 1px solid var(--line-2); background: rgba(var(--tint), 0.03); font-size: 14px; cursor: pointer; transition: background-color 0.12s, border-color 0.12s; }
+.hh-pick:hover { background: rgba(var(--tint), 0.06); }
+.hh-pick.on { border-color: var(--acc); background: var(--acc-soft); }
+.hh-pick input { margin: 0; }
+.hh-pick .pill.tiny { margin-left: 0; }
+.hh-filefold { margin: 0 0 12px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: rgba(var(--tint), 0.02); }
+.hh-filefold > summary { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; cursor: pointer; list-style: none; font-size: 12.5px; color: var(--fg-2); }
+.hh-filefold > summary::-webkit-details-marker { display: none; }
+.hh-filefold > summary .pill.tiny { margin-left: 0; }
+.hh-fold-ico { flex: none; color: var(--dim); transition: transform 0.15s; }
+.hh-filefold[open] .hh-fold-ico { transform: rotate(90deg); }
+.eswc-plan .hh-filefold ul.hh-files { max-height: 220px; overflow: auto; margin: 0; padding: 2px 12px 10px 34px; }
+.eswc-plan ul.hh-files li { justify-content: space-between; }
+.hh-files code { min-width: 0; font-size: 11.5px; overflow-wrap: anywhere; }
 .hh-browser .modlist { margin-top: 10px; }
 .hh-plugcard { cursor: default; }
 .hh-plugact { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; min-width: 240px; }
@@ -68,3 +85,28 @@
 .hh-mod:hover .hh-mod-del, .hh-mod .hh-mod-del:focus-visible { opacity: 1; }
 .hh-card .hh-foot { margin: 8px 8px 0; }
 .hh-card .hh-body > .hh-h { margin-left: 8px; }
+
+/* Card row at narrow widths: the name never wraps (ellipsis), badge, version and toggle keep their size, and the
+   Look/Update buttons lose their text before anything is pushed out of the card. */
+.hh-card { container-type: inline-size; }
+.hh-card .hh-h2 { flex: 0 1 auto; min-width: 0; }
+.hh-card .hh-title { max-width: 100%; min-width: 0; white-space: nowrap; }
+.hh-card .hh-title .ellip { min-width: 0; }
+.hh-card .hh-row > .pill, .hh-card .hh-row > .hh-ver { flex: none; white-space: nowrap; }
+.hh-card .hh-row > .hh-where { flex: 0 1 auto; min-width: 0; }
+.hh-card .hh-row > span:not([class]) { flex: none; }
+.hh-card .hh-row > :last-child { flex: none; }
+@container (max-width: 640px) {
+  .hh-card .hh-lbl { display: none; }
+  .hh-card .hh-row .btn { padding-left: 9px; padding-right: 9px; }
+  .hh-card .hh-row > .hh-where { display: none; }
+}
+/* Very narrow card: title row first, buttons and switch on a second line, right-aligned. */
+@container (max-width: 460px) {
+  .hh-card .hh-row { flex-wrap: wrap; row-gap: 6px; }
+  .hh-card .hh-h2 { min-width: 130px; }
+  .hh-card .hh-row > .grow { display: none; }
+  .hh-card .hh-row > :last-child { margin-left: auto; }
+  .hh-card .hh-row > span:not([class]) { margin-left: auto; }
+  .hh-card .hh-row > span:not([class]) ~ :last-child { margin-left: 0; }
+}

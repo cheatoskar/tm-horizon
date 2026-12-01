@@ -6,11 +6,12 @@
 // the TMLoader product would be redundant, Classic goes the direct way.
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { ShieldCheck, Undo2 } from 'lucide-react';
+import { Brush, ShieldCheck, Undo2 } from 'lucide-react';
 import { isNative } from '../data/backend';
 import { useT } from '../i18n';
 import { tmlName, useHubState } from '../state';
 import type { GameView } from '../data/types';
+import { GpRow, GpSelect } from './GpRows';
 
 interface TmlSkid { available: boolean; installed: boolean; profilesOn: string[]; profiles: string[] }
 interface SkidState { mark: 'classic' | 'clean' | 'custom' | 'missing'; canClean: boolean; canRestore: boolean; protected?: boolean; tml?: TmlSkid; mode?: 'direct' | 'tml' | 'gameFolder' }
@@ -35,21 +36,29 @@ export function SkidMarks({ g }: { g: GameView }) {
   const shield = st.protected ? <ShieldCheck size={14} /> : null;
   const tml = st.tml;
 
+  // The choice is a select (Classic / Clean) in a normal setting row; what is not possible is disabled in it.
+  const choice = (value: string, canClassic: boolean, canClean: boolean, onPick: (clean: boolean) => void) => (
+    <GpSelect value={value} label={t('skid.title')} disabled={busy} title={st.protected ? t('v052.skid.adminTip') : undefined}
+      onChange={(v) => onPick(v === 'clean')}
+      options={[
+        { value: 'classic', label: t('skid.classic') },
+        { value: 'clean', label: t('skid.clean') },
+        ...(value === 'custom' ? [{ value: 'custom', label: t('gp.skid.custom') }] : []),
+      ].map((o) => ({ ...o, disabled: (o.value === 'classic' && (!canClassic || value === 'classic')) || (o.value === 'clean' && (!canClean || value === 'clean')) || o.value === 'custom' }))} />
+  );
+
   // TMLoader is there, but the game file is already changed: say so, no redundant product.
   if (st.mode === 'gameFolder' && !direct) {
     return (
-      <section className="panel">
-        <div className="tool-card sg-row" style={{ alignItems: 'center', gap: 12 }}>
-          <div className="grow">
-            <b>{t('skid.title')}</b>
-            <div className="dim small">{st.mark === 'clean' ? t('v052.skid.gameClean') : t('v052.skid.gameCustom')}</div>
-            {tml?.installed && <div className="dim small">{t('v052.skid.tmlRedundant')} <button className="linkish small" disabled={busy} onClick={() => void run('skid_tml_remove', {})}>{t('v052.skid.removeTml')}</button></div>}
-          </div>
-          <div className="seg" role="group" aria-label={t('skid.title')}>
-            <button className="btn sm ghost" disabled={busy || !st.canRestore} onClick={() => void set(false)} title={st.protected ? t('v052.skid.adminTip') : undefined}>{shield} {t('skid.classic')}</button>
-            <button className={'btn sm ' + (st.mark === 'clean' ? 'primary' : 'ghost')} disabled={busy || st.mark === 'clean' || !st.canClean} onClick={() => void set(true)} title={st.mark === 'clean' ? t('v052.skid.gameClean') : st.protected ? t('v052.skid.adminTip') : undefined}>{st.mark !== 'clean' && shield} {t('skid.clean')}</button>
-          </div>
-        </div>
+      <section className="panel gp-extra">
+        <GpRow icon={<Brush size={18} />} label={t('skid.title')} tip={st.mark === 'clean' ? t('v052.skid.gameClean') : t('v052.skid.gameCustom')}>
+          {choice(st.mark, st.canRestore, st.canClean, (clean) => void set(clean))}
+        </GpRow>
+        {tml?.installed && (
+          <GpRow note={t('v052.skid.tmlRedundant')}>
+            <button className="btn ghost sm" disabled={busy} onClick={() => void run('skid_tml_remove', {})}>{t('v052.skid.removeTml')}</button>
+          </GpRow>
+        )}
       </section>
     );
   }
@@ -60,37 +69,23 @@ export function SkidMarks({ g }: { g: GameView }) {
     const profile = want && tml.profiles.includes(want) ? want : tml.profiles.includes('default') ? 'default' : tml.profiles[0];
     const on = tml.installed && !!profile && tml.profilesOn.includes(profile);
     return (
-      <section className="panel">
-        <div className="tool-card sg-row" style={{ alignItems: 'center', gap: 12 }}>
-          <div className="grow">
-            <b>{t('skid.title')}</b>
-            <div className="dim small">{on ? t('skid.tmlOn', { profile: profile ?? '' }) : t('skid.tmlText')}</div>
-            <div className="dim small">{t('skid.tmlTest')}</div>
-          </div>
-          <div className="seg" role="group" aria-label={t('skid.title')}>
-            <button className={'btn sm ' + (!on ? 'primary' : 'ghost')} disabled={busy || !on} onClick={() => void run('skid_tml_remove', {})}>{t('skid.classic')}</button>
-            <button className={'btn sm ' + (on ? 'primary' : 'ghost')} disabled={busy || on || !st.canClean || !profile} onClick={() => void run('skid_tml_install', { profiles: profile ? [profile] : [] })} title={t('skid.tmlTip')}>{t('skid.clean')}</button>
-          </div>
-          <button className="linkish small" onClick={() => setDirect(true)} title={t('skid.directTip')}>{t('skid.direct')}</button>
-        </div>
+      <section className="panel gp-extra">
+        <GpRow icon={<Brush size={18} />} label={t('skid.title')} tip={(on ? t('skid.tmlOn', { profile: profile ?? '' }) : t('skid.tmlText')) + ' ' + t('skid.tmlTest')}>
+          {choice(on ? 'clean' : 'classic', on, !!st.canClean && !!profile, (clean) => void (clean ? run('skid_tml_install', { profiles: profile ? [profile] : [] }) : run('skid_tml_remove', {})))}
+          <button className="btn ghost sm" onClick={() => setDirect(true)} title={t('skid.directTip')}>{t('skid.direct')}</button>
+        </GpRow>
       </section>
     );
   }
 
   const note = st.mark === 'missing' ? t('skid.missing') : st.mark === 'custom' ? t('skid.custom') : !st.canClean && st.mark === 'classic' ? t('skid.noSource') : t('skid.text');
   return (
-    <section className="panel">
-      <div className="tool-card sg-row" style={{ alignItems: 'center', gap: 12 }}>
-        <div className="grow"><b>{t('skid.title')}</b><div className="dim small">{note}</div>{st.protected && <div className="dim small">{t('skid.admin')}</div>}</div>
+    <section className="panel gp-extra">
+      <GpRow icon={<Brush size={18} />} label={t('skid.title')} tip={note + (st.protected ? ' ' + t('skid.admin') : '')}>
         {st.mark === 'custom' && st.canRestore && <button className="btn ghost sm" disabled={busy} onClick={() => void set(false)}>{shield ?? <Undo2 size={14} />} {t('skid.restore')}</button>}
-        {st.mark !== 'missing' && (
-          <div className="seg" role="group" aria-label={t('skid.title')}>
-            <button className={'btn sm ' + (st.mark === 'classic' ? 'primary' : 'ghost')} disabled={busy || st.mark === 'classic' || !st.canRestore} onClick={() => void set(false)}>{st.mark !== 'classic' && shield} {t('skid.classic')}</button>
-            <button className={'btn sm ' + (st.mark === 'clean' ? 'primary' : 'ghost')} disabled={busy || st.mark === 'clean' || !st.canClean} onClick={() => void set(true)}>{st.mark !== 'clean' && shield} {t('skid.clean')}</button>
-          </div>
-        )}
-        {direct && <button className="linkish small" onClick={() => setDirect(false)}>{t('skid.useTml')}</button>}
-      </div>
+        {st.mark !== 'missing' && choice(st.mark, st.canRestore, st.canClean, (clean) => void set(clean))}
+        {direct && <button className="btn ghost sm" onClick={() => setDirect(false)}>{t('skid.useTml')}</button>}
+      </GpRow>
     </section>
   );
 }

@@ -13,6 +13,7 @@ pub mod clientbridge;
 pub mod copies;
 pub mod fileassoc;
 pub mod gbxopen;
+pub mod racerecord;
 pub mod moreprojects;
 pub mod clips;
 pub mod classiccmds;
@@ -212,6 +213,10 @@ pub fn run() {
                     let _ = t.destroy();
                 }
             }
+            // The main window closed, hidden or left: no tooltip stays on the desktop.
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Focused(false)) {
+                tipwin::hide(window.app_handle());
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" && hosting::mgr().running_count() > 0 {
                     api.prevent_close();
@@ -287,6 +292,8 @@ pub fn run() {
             features::img_cache_clear,
             commands::launch_preview,
             commands::open_map,
+            racerecord::race_record_info,
+            racerecord::race_record,
             commands::open_external,
             gbx::gbx_info,
             gbx::gbx_pick,
@@ -373,6 +380,8 @@ pub fn run() {
             horizoncmds::horizon_plugin_remove,
             horizoncmds::horizon_plugin_enable,
             horizoncmds::horizon_log,
+            horizoncmds::horizon_look_get,
+            horizoncmds::horizon_look_set,
             horizoncmds::horizon_play,
             horizoncmds::horizon_tml_status,
             horizoncmds::horizon_tml_prepare,
@@ -397,6 +406,7 @@ pub fn run() {
             gallery::mod_gallery,
             repodoc::mod_readme,
             repodoc::mod_releases,
+            repodoc::news_releases,
             features::download_targets,
             features::download_copy,
             features::site_icon,

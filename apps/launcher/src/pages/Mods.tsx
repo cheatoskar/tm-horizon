@@ -1,7 +1,7 @@
 import { goBack, canGoBack } from '../data/navHistory';
 import { useEffect, useMemo, useState } from 'react';
 import {
-  type LucideIcon, RotateCcw, ArrowLeft, ArrowUpCircle, Bot, Boxes, Check, Download, ExternalLink, Film, Gamepad2, Gauge, Glasses, Globe, HardDrive,
+  type LucideIcon, ChevronDown, RotateCcw, ArrowLeft, ArrowUpCircle, Bot, Boxes, Check, Download, ExternalLink, Film, Gamepad2, Gauge, Glasses, Globe, HardDrive,
   Layers, LayoutGrid, List, Loader2, Package, PencilRuler, RefreshCw, Search, ShieldCheck, Sparkles, Star, Trophy, User, Users, Wrench, Github, Scale, Code2,
 } from 'lucide-react';
 import { CATALOG, COLLECTIONS, fmtNum, linkIntent, modsIntent, projectsFile, releaseDownloads } from '../data/hub';
@@ -91,14 +91,19 @@ function ActionButton({ m, big }: { m: ModView; big?: boolean }) {
   return <button className={'btn primary' + cls} onClick={install} title={pname ? t('mods.installTip', { profile: pname }) : t('mods.installTipNone')}><Download size={15} /> {t('common.install')}</button>;
 }
 
-function Facet({ title, items, sel, toggle }: { title: string; items: { id: string; label: string; n: number; icon?: LucideIcon }[]; sel: Set<string>; toggle: (id: string) => void }) {
+function Facet({ title, items, sel, toggle, open: startOpen = true }: { title: string; items: { id: string; label: string; n: number; icon?: LucideIcon }[]; sel: Set<string>; toggle: (id: string) => void; open?: boolean }) {
+  // A group with a choice in it never starts folded.
+  const [open, setOpen] = useState(startOpen || sel.size > 0);
   return (
-    <div className="facet">
-      <h4>{title}</h4>
-      {items.map((it) => (
+    <div className={'facet' + (open ? '' : ' folded')}>
+      <button className="facet-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <h4>{title}</h4>
+        {sel.size > 0 && <span className="gp-count">{sel.size}</span>}
+        <ChevronDown size={14} className="facet-chev" />
+      </button>
+      {open && items.map((it) => (
         <label key={it.id} className={'facet-row' + (it.n === 0 ? ' zero' : '')}>
           <input type="checkbox" checked={sel.has(it.id)} onChange={() => toggle(it.id)} />
-          <span className="box">{sel.has(it.id) && <Check size={11} strokeWidth={3} />}</span>
           {it.icon && <it.icon size={14} />}
           <span className="grow">{it.label}</span>
           <span className="dim small">{it.n}</span>
@@ -143,7 +148,7 @@ type Row = {
   first: string; pop: number; ids: string[];
   tml?: ModView; cat?: CatalogMod; op?: OpPlugin;
 };
-const PAGE = 60;
+const PAGE = 24;
 const normId = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, '');
 type SortKey = 'installable' | 'relevance' | 'updated' | 'new' | 'popular' | 'name';
 /** "Installable first": TAS entries (TAS mode) and the Openplanet loader on top, then what TM Horizon
@@ -259,11 +264,11 @@ export function Mods() {
         </div>
       </div>
 
-      {tab === 'tools' ? <Tools /> : <div className="mods-layout">
-        <aside className="facets">
+      {tab === 'tools' ? <Tools /> : <div className={'mods-layout' + (tab === 'installed' ? ' single' : '')}>
+        {tab === 'browse' && <aside className="facets">
           <Facet title={t('mods.facetGame')} sel={games} toggle={toggleGame}
             items={GAMES.map((g) => ({ ...g, n: count((r) => fitsGame(r.games, new Set([g.id]))) }))} />
-          <Facet title={t('mods.facetCategory')} sel={cats} toggle={toggleCat}
+          <Facet title={t('mods.facetCategory')} sel={cats} toggle={toggleCat} open={false}
             items={allCats.map((c) => ({ id: c, label: trOr('cat.' + c, c), n: count((r) => r.cats.includes(c)), icon: CAT_ICON[c] }))} />
           <Facet title={t('mods.facetStatus')} sel={status} toggle={toggleStatus}
             items={[
@@ -271,13 +276,13 @@ export function Mods() {
               { id: 'update', label: t('mods.updateAvailable'), n: count((r) => r.status === 'update') },
               { id: 'available', label: t('common.notInstalled'), n: count((r) => r.status === 'available') },
             ]} />
-          <Facet title={t('mods.facetSource')} sel={srcs} toggle={toggleSrc}
+          <Facet title={t('mods.facetSource')} sel={srcs} toggle={toggleSrc} open={false}
             items={[...allSrcs.map((s) => ({ id: s, label: s === 'Local database' ? t('mods.localDb') : s, n: count((r) => r.srcId === s) })), { id: COMMUNITY_SRC, label: t('mods.communityBadge'), n: count((r) => r.srcId === COMMUNITY_SRC) }, { id: CATALOG_SRC, label: t('mods.catalogBadge'), n: count((r) => r.srcId === CATALOG_SRC) }, { id: OPENPLANET_SRC, label: 'Openplanet', n: count((r) => r.srcId === OPENPLANET_SRC) }, ...(hub.mode === 'tas' ? [{ id: TAS_SRC, label: t('mods.tasBadge'), n: count((r) => r.srcId === TAS_SRC) }] : [])]} />
           {anyFacet && <button className="linkish small" onClick={() => { clearCats(); clearGames(); clearSrcs(); clearStatus(); }}>{t('mods.clear')}</button>}
-        </aside>
+        </aside>}
 
         <div className="mods-main">
-          <div className="toolbar">
+          {tab === 'browse' && <div className="toolbar">
             <label className="search grow">
               <Search size={16} />
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('mods.search')} />
@@ -298,7 +303,7 @@ export function Mods() {
               <button role="radio" aria-checked={hub.look.modsView === 'tiles'} className={hub.look.modsView === 'tiles' ? 'on' : ''} title={t('mods.layoutTiles')} onClick={() => hub.setLook({ modsView: 'tiles' })}><LayoutGrid size={15} /> {t('mods.layoutTiles')}</button>
               <button role="radio" aria-checked={hub.look.modsView === 'list'} className={hub.look.modsView === 'list' ? 'on' : ''} title={t('mods.layoutList')} onClick={() => hub.setLook({ modsView: 'list' })}><List size={15} /> {t('mods.layoutList')}</button>
             </div>
-          </div>
+          </div>}
 
           {tab === 'browse' && COLLECTIONS.length > 0 && (
             <div className="coll-row" role="group" aria-label={t('mods.collections')}>
@@ -333,9 +338,8 @@ export function Mods() {
                     </div>
                     <p className="clamp2">{m.description?.trim() || t('mods.noDesc')}</p>
                     <div className="modcard-tags">
-                      {m.categories.map((c) => <Cat key={c} c={c} />)}
-                      <span className="sep" />
-                      {m.games.map((g) => <GameChip key={g} id={g} />)}
+                      <span className="mc-cats">{m.categories.map((c) => <Cat key={c} c={c} />)}</span>
+                      {m.games.length > 0 && <span className="mc-games">{m.games.map((g) => <GameChip key={g} id={g} />)}</span>}
                     </div>
                   </div>
                   <div className="modcard-stats">
@@ -343,8 +347,6 @@ export function Mods() {
                     <div className="stat-lines">
                       {m.downloads != null && <span title={t('mods.dlTip')}><Download size={13} /> <b>{fmtNum(m.downloads)}</b> {tp('mods.downloads', m.downloads)}</span>}
                       {m.stars != null && <span title={t('mods.starsTip')}><Star size={13} /> <b>{fmtNum(m.stars)}</b> {tp('mods.stars', m.stars)}</span>}
-                      <span title={t('mods.versionsTip')}><Layers size={13} /> <b>{m.versionCount}</b> {tp('mods.versions', m.versionCount)}</span>
-                      {m.size != null && <span title={t('mods.sizeTip')}><HardDrive size={13} /> {fmtSize(m.size)}</span>}
                       <span title={t('mods.latestTip')}><Package size={13} /> {m.latest ?? m.installedLatest ?? '-'}</span>
                     </div>
                     <span className="dim small upd"><RefreshCw size={12} /> {m.updated ? t('mods.updated', { ago: timeAgo(m.updated) }) : m.source === 'Local database' ? t('mods.notOnServer') : m.source}</span>

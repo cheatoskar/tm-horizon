@@ -3,28 +3,22 @@ import { sourceText } from '../ui/GameMods';
 import { ArrowRight, Info, Link2 } from 'lucide-react';
 import { backend } from '../data/backend';
 import { go, useHubState } from '../state';
-import { GameCommunity, GameLive, GameStartPanel, hubGame } from './HomeGame';
+import { GameStartPanel, HomeCommunity, HomeEvents, HomeServers } from './HomeGame';
 import { GameArt, GameLogo, PlayButton, ProfileSelect, SectionHead } from '../ui/common';
 import { NewsThumb } from '../ui/NewsThumb';
 import { useNews } from '../data/news';
 import { timeAgo } from '../data/model';
-import { tp, useT } from '../i18n';
+import { useT } from '../i18n';
 
 export function Home() {
   const hub = useHubState();
   const t = useT();
-  const [allNews, setAllNews] = useState(false);
-  const allItems = useNews(24).items;
-  const hg = hubGame(hub.selectedGame);
-  // TM².MX news (tagged tm2-stadium) covers every TM² environment: a selected Canyon, Valley or Lagoon gets it too.
-  const tm2 = (x: string) => x === 'tm2' || x.startsWith('tm2-');
-  const fits = (x: string) => x === hg || x === hub.selectedGame || (tm2(hub.selectedGame) && tm2(x));
-  // As many as fit beside the left column (useFillCount hides the ones that would be cut).
-  const news = (allNews ? allItems : allItems.filter((n) => n.games.some(fits))).slice(0, 24);
-  const newsRef = useFillCount([news.length, allNews, hub.selectedGame]);
+  // All news of all games (the game page lists the news of one game). As many as fit beside the left column
+  // (useFillCount hides the ones that would be cut).
+  const news = useNews(24).items.slice(0, 24);
+  const newsRef = useFillCount([news.length, hub.selectedGame]);
   const startRef = useRef<HTMLElement>(null);
   const g = hub.game(hub.selectedGame);
-  const prof = hub.profileFor(g.id);
   const installed = hub.games.filter((x) => x.installed);
   return (
     <div className="home">
@@ -36,7 +30,6 @@ export function Home() {
           <GameLogo game={g} />
           <div className="hero-sub">
             {g.install ? <>{t('home.from', { source: sourceText(g.install.source, t).label })}{g.titleId && <> · {g.titleId}</>}</> : t('common.notInstalled')}
-            {prof && <> · {prof.mods.length ? tp('home.profileMods', prof.mods.length, { name: prof.name }) : t('home.profileNoMods', { name: prof.name })}</>}
           </div>
           <div className="hero-actions">
             {/* Play starts at once with the selected profile (same path as every Play); the info button opens the
@@ -62,15 +55,10 @@ export function Home() {
       <div className="home-grid">
         <div className="home-col">
           <GameStartPanel g={g} ref={startRef} />
-          <GameLive g={g} />
-          <GameCommunity g={g} />
+          <HomeEvents />
         </div>
         <section className="panel home-news">
-          <SectionHead title={t('home.news')} right={
-            <div className="seg sm" role="radiogroup">
-              <button role="radio" aria-checked={!allNews} className={!allNews ? 'on' : ''} onClick={() => setAllNews(false)}>{g.short ?? g.name}</button>
-              <button role="radio" aria-checked={allNews} className={allNews ? 'on' : ''} onClick={() => setAllNews(true)}>{t('homeGame.allGames')}</button>
-            </div>} />
+          <SectionHead hd title={t('home.news')} sub={<button onClick={() => go('news')}>{t('rw.all')} {'→'}</button>} />
           <div className="news-fill"><div className="news" ref={newsRef}>
             {news.map((n) => {
               const g = n.games.map((id) => hub.games.find((x) => x.id === id || (id === 'eswc' && x.id === 'tmn-eswc'))).find(Boolean);
@@ -89,6 +77,10 @@ export function Home() {
           </div></div>
           <button className="link-more" onClick={() => go('news')}>{t('news.all')} <ArrowRight size={14} /></button>
         </section>
+        <div className="home-lists">
+          <HomeServers />
+          <HomeCommunity />
+        </div>
       </div>
     </div>
   );

@@ -2,7 +2,7 @@
 // the file and lists what it would write), confirm with every file and warning, apply, and restore
 // from a backup later. The Rust side (catalogmods.rs) only writes inside the chosen game's folders.
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ArchiveRestore, Download, FolderOpen, Loader2, RefreshCw } from 'lucide-react';
+import { AlertTriangle, ArchiveRestore, Download, FolderOpen, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
 import type { CatalogEntry } from '@tm-hub/shared';
 import { backend, type CatalogBackup, type CatalogPlan, type HhTarget, type InstallSpec } from '../data/backend';
 import { tmlName, useHubState } from '../state';
@@ -198,6 +198,7 @@ export function CatalogInstallDialog({ entry, spec, onClose }: { entry: Pick<Cat
               {plan.files.map((f) => <li key={f.path}><code>{f.path}</code> <span className={'pill tiny ' + (f.action === 'replace' ? 'warn-pill' : 'muted')}>{t('eswcmods.act.' + f.action)}</span></li>)}
             </ul>
             {plan.warnings.map((w) => <p key={w} className="small warn"><AlertTriangle size={13} /> {w}</p>)}
+            {plan.admin && <p className="small"><ShieldCheck size={13} /> {t('catinst.admin')}</p>}
             {deps.filter((d) => d.mod).length > 0 && (
               <ul className="catinst-files catinst-deps">
                 {deps.filter((d) => d.mod).map((d) => (

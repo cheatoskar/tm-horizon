@@ -1,7 +1,7 @@
 // Community page: the Discord server directory kept by mx_eyebo (Mania Exchange), from the hub
 // data (communities.json, invite counts checked daily). Join opens the invite in the browser or
 // the Discord app; nothing is joined from inside TM Horizon.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ExternalLink, Search, Users } from 'lucide-react';
 import { backend } from '../data/backend';
 import { TM_WIKI } from '../data/links';
@@ -15,6 +15,7 @@ const GROUP_ORDER = ['Official', 'Countries & Regions', 'Communities', 'Teams', 
 const groupKey = (g: string) => 'communities.group.' + g.toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-|-$/g, '');
 
 type CommSort = 'members' | 'online' | 'name' | 'group' | 'checked';
+const PAGE = 60;
 const COMM_SORTS: CommSort[] = ['members', 'online', 'name', 'group', 'checked'];
 /** Larger first; entries without a value always come last, whatever the direction. */
 const byNum = (a: number | null | undefined, b: number | null | undefined) => (a == null ? 1 : 0) - (b == null ? 1 : 0) || (b ?? 0) - (a ?? 0);
@@ -49,6 +50,7 @@ export function Communities() {
   const [q, setQ] = useState('');
   const [archive, setArchive] = useState(false);
   const [sort, setSort] = useState<CommSort>('members');
+  const [shownN, setShownN] = useState(PAGE);
   const nf = useMemo(() => new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }), [locale]);
   const all = communitiesFile.communities;
   const groups = GROUP_ORDER.filter((g) => all.some((c) => c.active && c.group === g));
@@ -63,9 +65,11 @@ export function Communities() {
       .filter((c) => !s || [c.name, c.guildName, c.section, c.region].some((x) => x?.toLowerCase().includes(s)));
     return sortCommunities(filtered, sort);
   }, [all, group, region, q, archive, sort]);
+  // A new filter or search starts at the top again.
+  useEffect(() => { setShownN(PAGE); }, [group, region, q, archive, sort]);
 
   return (
-    <div className="page wide">
+    <div className="page wide comm-page">
       <div className="page-head">
         <div>
           <h1>{t('nav.community')}</h1>
@@ -96,7 +100,7 @@ export function Communities() {
         </div>
       )}
       <div className="comm-grid">
-        {list.map((c) => (
+        {list.slice(0, shownN).map((c) => (
           <div className={'comm' + (c.alive === false ? ' dead' : '')} key={c.id}>
             <div className="comm-top">
               <Avatar c={c} />
@@ -119,6 +123,7 @@ export function Communities() {
         ))}
         {list.length === 0 && <div className="empty">{t('communities.none')}</div>}
       </div>
+      {list.length > shownN && <button className="btn ghost show-more" onClick={() => setShownN(shownN + PAGE)}>{t('op.more', { n: list.length - shownN })}</button>}
       <p className="dim small foot-note">
         <button className="linkish" onClick={() => backend.openExternal(communitiesFile.credit.url)}>{t('communities.credit')}</button> · {t('communities.suggest')} · <button className="linkish" title={TM_WIKI} onClick={() => backend.openExternal(TM_WIKI)}>TrackMania Wiki</button>
       </p>

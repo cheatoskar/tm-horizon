@@ -91,7 +91,7 @@ export function parseProject(repo: GhRepo, releases: GhRelease[], catalogIds: st
 }
 
 /** Repositories to look at: GitHub links in the catalog plus the configured list. */
-export function collectRepos(catalog: CatalogEntry[], extra: string[]): { repo: string; catalogIds: string[]; games: GameId[] }[] {
+export function collectRepos(catalog: CatalogEntry[], extra: string[], repoGames: Record<string, GameId[]> = {}): { repo: string; catalogIds: string[]; games: GameId[] }[] {
   const map = new Map<string, { repo: string; catalogIds: string[]; games: GameId[] }>();
   const touch = (repo: string) => {
     const key = repo.toLowerCase();
@@ -99,7 +99,10 @@ export function collectRepos(catalog: CatalogEntry[], extra: string[]): { repo: 
     if (!e) map.set(key, (e = { repo, catalogIds: [], games: [] }));
     return e;
   };
-  for (const r of extra) touch(r);
+  for (const r of extra) {
+    const e = touch(r);
+    for (const g of repoGames[r.toLowerCase()] ?? []) if (!e.games.includes(g)) e.games.push(g);
+  }
   for (const c of catalog) {
     if (!c.github) continue;
     const e = touch(c.github);
@@ -115,7 +118,7 @@ export async function buildProjects(ctx: SourceContext, catalog: CatalogEntry[])
   const headers: Record<string, string> = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
   if (token) headers.Authorization = `Bearer ${token}`;
   const ttl = token ? cfg.ttlMinutesToken : cfg.ttlMinutesAnonymous;
-  const repos = collectRepos(catalog, cfg.repos);
+  const repos = collectRepos(catalog, cfg.repos, cfg.repoGames);
   const projects: Project[] = [];
   let remaining = Infinity;
   let skipped = 0;

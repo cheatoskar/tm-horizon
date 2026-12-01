@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Info, Search } from 'lucide-react';
 import { go, useHubState } from '../state';
-import { GameChip, SectionHead, TmText } from '../ui/common';
+import { GameChip, TmText } from '../ui/common';
 import { SERVERS, serversFile, upcomingEvents } from '../data/hub';
 import { timeAgo } from '../data/model';
 import { onTmfChange, refreshTmfServers, tmfState } from '../data/tmfServers';
 import { LiveServers } from '../ui/LiveServers';
-import { QGAMES, type QGame } from '../data/serverQuery';
+import { QGAMES, onQueryChange, queryState, type QGame } from '../data/serverQuery';
+import { withoutAnswered } from '../data/serverMerge';
 import { AddServerButton, HubEventRow, OwnerLinks, ServerAddress, ServerStatus, SubmitEventButton } from './CommunityServices';
 import { useT } from '../i18n';
 import { masterLine } from '../data/masterLine';
@@ -25,29 +26,22 @@ const GAME_FILTERS = [
 const LIVE_GAMES: Record<string, QGame[]> = { all: QGAMES, tmnf: ['tmnf'], tmuf: ['tmuf'], 'tmn-eswc': ['eswc'] };
 const match = (f: string, game: string) => f === 'all' || game === f || (f === 'tm2' && (game.startsWith('tm2-') || game === 'sm-storm'));
 
-/** Servers page: the public list, or "Eigener Server" (#/servers/host). */
+/** Servers page: the public list, the events, or "My servers" (#/servers/host). */
 export function Servers() {
   const { route } = useHubState();
-  const t = useT();
-  const own = route.arg === 'host';
-  return (
-    <>
-      <div className="hs-tabs seg">
-        <button className={!own ? 'on' : ''} onClick={() => go('servers')}>{t('host.tabList')}</button>
-        <button className={own ? 'on' : ''} onClick={() => go('servers', 'host')}>{t('host.tabOwn')}</button>
-      </div>
-      {own ? <div className="page wide"><HostServers /></div> : <ServerList />}
-    </>
-  );
+  const tab = route.arg === 'host' ? 'own' : route.arg === 'events' ? 'events' : 'list';
+  return <ServerList tab={tab} />;
 }
 
-function ServerList() {
+function ServerList({ tab }: { tab: 'list' | 'events' | 'own' }) {
   const hub = useHubState();
   const t = useT();
   const events = upcomingEvents(hub.mode);
   const [f, setF] = useState('all');
   const [q, setQ] = useState('');
   const [sort, setSort] = useState<'players' | 'name' | 'game'>('players');
+  const [shownN, setShownN] = useState(50);
+  useEffect(() => { setShownN(50); }, [f, q, sort]);
   const tmf = useSyncExternalStore(onTmfChange, tmfState);
   useEffect(() => { void refreshTmfServers(); }, []);
   // With the hub source on and the hub delivering, its live list replaces the bundled TMNF/TMUF entries (community entries stay).
@@ -55,7 +49,14 @@ function ServerList() {
   // Entries the bundled list already has (same address, e.g. ESWC community servers) are not doubled.
   const known = new Set(SERVERS.map((s) => s.address).filter(Boolean));
   const base = live ? SERVERS.filter((s) => s.source === 'community' || (s.game !== 'tmnf' && s.game !== 'tmuf')).concat(tmf.servers.filter((s) => !s.address || !known.has(s.address) || s.game !== 'eswc')) : SERVERS;
-  const all = base.filter((s) => !s.private && !s.sample);
+  // Servers the launcher's own query answers (list below the table) are not listed twice.
+  const q2 = useSyncExternalStore(onQueryChange, queryState);
+  const answered = useMemo(() => {
+    const o: Record<string, { address: string; login: string }[]> = {};
+    for (const r of Object.values(q2.rows)) if (r.state === 'ok') (o[r.game === 'eswc' ? 'eswc' : r.game] ??= []).push({ address: r.address, login: r.info?.hostLogin ?? '' });
+    return o;
+  }, [q2.rows]);
+  const all = withoutAnswered<(typeof base)[number]>(base, answered).filter((s) => !s.private && !s.sample);
   const rows = useMemo(() => all
     // United Forever joins Nations servers: the United chip shows them too.
     .filter((s) => (f === 'all' || (s.title_ ? match(f, s.title_) || (f === 'tmuf' && s.title_ === 'tmnf') : f === 'tm2')) && (!q || (s.name + ' ' + (s.mode ?? '') + ' ' + (s.club?.name ?? '')).toLowerCase().includes(q.toLowerCase())))
@@ -74,7 +75,7 @@ function ServerList() {
   const forever = serversFile.notAvailable.find((n) => n.game === 'forever');
   const zone = (z: string | null) => (z ? z.split('|').slice(-2).join(' · ') : '-');
   return (
-    <div className="page wide">
+    <div className="page wide srv-page">
       <div className="page-head">
         <div>
           <h1>{t('nav.servers')}</h1>
@@ -84,6 +85,28 @@ function ServerList() {
         </div>
       </div>
 
+      <div className="gp-tabs srv-tabs" role="tablist">
+        <button role="tab" aria-selected={tab === 'list'} className={'gp-tab' + (tab === 'list' ? ' on' : '')} onClick={() => go('servers')}>{t('host.tabList')}</button>
+        <button role="tab" aria-selected={tab === 'events'} className={'gp-tab' + (tab === 'events' ? ' on' : '')} onClick={() => go('servers', 'events')}>{t('event.title')}{events.length > 0 && <span className="gp-count">{events.length}</span>}</button>
+        <button role="tab" aria-selected={tab === 'own'} className={'gp-tab' + (tab === 'own' ? ' on' : '')} onClick={() => go('servers', 'host')}>{t('host.tabOwn')}</button>
+      </div>
+
+      {tab === 'own' && <HostServers />}
+
+      {tab === 'events' && (
+        <div className="srv-events">
+          <div className="srv-events-head">
+            <span className="dim">{t('event.sub')}</span>
+            <SubmitEventButton />
+          </div>
+          <div className="events row4">
+            {events.slice(0, 8).map((e) => <HubEventRow key={e.id} e={e} />)}
+            {events.length === 0 && <div className="dim small">{t('event.none')}</div>}
+          </div>
+        </div>
+      )}
+
+      {tab === 'list' && <>
       <div className="toolbar srv-toolbar">
         <label className="search">
           <Search size={16} />
@@ -126,7 +149,7 @@ function ServerList() {
         <div className="tr th">
           <span>{t('servers.colServer')}</span><span>{t('servers.colGame')}</span><span>{t('servers.colMode')}</span><span>{t('servers.colZone')}</span><span>{t('servers.colPlayers')}</span><span />
         </div>
-        {rows.map((s) => {
+        {rows.slice(0, shownN).map((s) => {
           // A Nations server is joined with United Forever when that is the game at hand (United chip, or Nations not installed).
           const own = s.title_ ? hub.game(s.title_) : null;
           const viaUnited = s.title_ === 'tmnf' && (f === 'tmuf' || (!own?.installed && hub.game('tmuf')?.installed));
@@ -168,13 +191,9 @@ function ServerList() {
           );
         })}
       </div>
+      {rows.length > shownN && <button className="btn ghost show-more" onClick={() => setShownN(shownN + 50)}>{t('op.more', { n: rows.length - shownN })}</button>}
 
-      {/* Events below the servers; Exchange news posts belong on the News page, not here. */}
-      <SectionHead title={t('event.title')} sub={t('event.sub')} right={<SubmitEventButton />} />
-      <div className="events row4">
-        {events.slice(0, 8).map((e) => <HubEventRow key={e.id} e={e} />)}
-        {events.length === 0 && <div className="dim small">{t('event.none')}</div>}
-      </div>
+      </>}
     </div>
   );
 }

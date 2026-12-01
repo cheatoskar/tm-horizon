@@ -47,8 +47,21 @@
       "BigBang1112/gbx-net",
       "BigBang1112/nations-converter",
       "cheatoskar/TM-Vibrant-Shaders",
-      "jiink/TrackManiaForeverOpenXR"
+      "jiink/TrackManiaForeverOpenXR",
+      "cheatoskar/horizon-client",
+      "cheatoskar/legacy-randomizer",
+      "cheatoskar/legacy-essentials",
+      "cheatoskar/tm-horizon",
+      "cheatoskar/TMX-Downloader",
+      "cheatoskar/100-TMX-Bingo-Plugin"
     ],
+    "repoGames": {
+      "cheatoskar/horizon-client": ["tmnf", "tmuf", "eswc", "tms", "tmo"],
+      "cheatoskar/legacy-randomizer": ["tmnf", "tmuf", "eswc", "tms", "tmo"],
+      "cheatoskar/legacy-essentials": ["eswc", "tms", "tmo"],
+      "cheatoskar/100-tmx-bingo-plugin": ["tmnf", "tmuf"],
+      "cheatoskar/tm-vibrant-shaders": ["tmnf", "tmuf", "tm2-canyon", "tm2-stadium", "tm2-valley", "tm2-lagoon"]
+    },
     "ttlMinutesAnonymous": 180,
     "ttlMinutesToken": 55,
     "minRemaining": 6

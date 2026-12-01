@@ -4,7 +4,7 @@
 // (logic, tests) and horizoncmds.rs (commands). Nothing is written before the user confirmed a
 // dialog that lists every file; any dinput8.dll is backed up first and can be put back.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { AlertTriangle, ArchiveRestore, ChevronRight, Copy, Download, FlaskConical, FolderOpen, Layers, Loader2, Play, RefreshCw, ShieldOff, Trash2 } from 'lucide-react';
+import { AlertTriangle, ArchiveRestore, ChevronRight, Copy, Download, FlaskConical, FolderOpen, Layers, Loader2, Palette, Play, RefreshCw, ShieldOff, Trash2 } from 'lucide-react';
 import { backend, isNative, type ActionResult, type HhCatalog, type HhLog, type HhPlan, type HhPlugin, type HhSource, type HhStatus, type HhTarget, type HhTmlPlan, type HhTmlStatus, type HhWhere, type HhBackup } from '../data/backend';
 import { go, tmlName, useHubState } from '../state';
 import { fmtStamp, trOr, useI18n, useT } from '../i18n';
@@ -13,14 +13,16 @@ import { TmxUploadLink } from './TmxUpload';
 import { GameChip, SectionHead, Toggle } from './common';
 import { horizonPluginName, isHorizonModule } from '@tm-hub/shared';
 import { HorizonClientIntro } from './HorizonClientIntro';
+import { HorizonLook, versionAtLeast } from './HorizonLook';
 import { moduleIconUrl, useModuleIconSet } from './moduleIcons';
+import { noteHorizonStatus } from '../data/horizonActive';
 import type { GameView, Profile } from '../data/types';
 
 const api = () => backend.horizon;
 
 /** The Horizon mark (ringed planet, same as the launcher's brand) in the card titles. */
 export function HorizonTitle({ text }: { text: string }) {
-  return <span className="hh-title"><img src="app-icon.png" alt="" width={22} height={22} />{text}</span>;
+  return <span className="hh-title"><img src="app-icon.png" alt="" width={22} height={22} /><span className="ellip">{text}</span></span>;
 }
 
 /** A plain sentence for the user; the technical text (URLs, status codes) only behind "Details". */
@@ -211,6 +213,36 @@ function HostRow({ open, setOpen, extra, update, toggle }: { open: boolean; setO
 
 const ACT_CLASS: Record<string, string> = { replace: 'warn-pill', new: 'ok-pill', same: 'muted', keep: 'muted', chain: 'ok-pill', 'chain-replace': 'warn-pill' };
 
+const ACT_RANK: Record<string, number> = { same: 0, keep: 1, new: 2, replace: 3, chain: 3, 'chain-replace': 3 };
+
+/** The files of an install plan. Up to six rows are listed; more fold into one line with a count per action
+ * (a client build has about 30 files, the list used to push the choices out of the dialog). The files of
+ * one plugin (the modules ship with the client) are one row: folder, file count, strongest action. */
+function PlanFiles({ dir, files: all }: { dir: string; files: { path: string; action: string }[] }) {
+  const t = useT();
+  const files: { path: string; action: string; n?: number }[] = [];
+  for (const f of all) {
+    const m = /^((?:horizon\/)?plugins\/[^/]+\/)/i.exec(f.path);
+    const g = m && files.find((x) => x.n !== undefined && x.path === m[1]);
+    if (g) { g.n = (g.n ?? 0) + 1; if ((ACT_RANK[f.action] ?? 0) > (ACT_RANK[g.action] ?? 0)) g.action = f.action; }
+    else files.push(m ? { path: m[1], action: f.action, n: 1 } : { ...f });
+  }
+  const rows = <ul className="hh-files">{files.map((f) => <li key={f.path}><code>{f.path.replace(/\//g, '\\')}</code>{f.n !== undefined && <span className="dim small">{t('hh.pluginFiles', { n: f.n })}</span>}<span className={'pill tiny ' + (ACT_CLASS[f.action] ?? '')}>{t('hh.act.' + f.action)}</span></li>)}</ul>;
+  if (files.length <= 6) return <><p className="dim small">{t('hh.filesIn', { dir })}</p>{rows}</>;
+  const counts = new Map<string, number>();
+  for (const f of files) counts.set(f.action, (counts.get(f.action) ?? 0) + 1);
+  return (
+    <details className="hh-filefold">
+      <summary>
+        <ChevronRight size={14} className="hh-fold-ico" />
+        <span className="grow ellip" title={dir}>{t('hh.filesSummary', { n: all.length, dir })}</span>
+        {[...counts].map(([a, n]) => <span key={a} className={'pill tiny ' + (ACT_CLASS[a] ?? '')}>{n} {t('hh.act.' + a)}</span>)}
+      </summary>
+      {rows}
+    </details>
+  );
+}
+
 type Ask =
   | { kind: 'install'; plan: HhPlan }
   | { kind: 'remove'; restore: boolean }
@@ -231,6 +263,7 @@ export function HorizonLegacyCard({ g }: { g: GameView }) {
   const [ask, setAsk] = useState<Ask | null>(null);
   const [open, setOpen] = useOpen(g.id);
   const [adv, setAdv] = useState(false);
+  const [look, setLook] = useState<{ first: boolean } | null>(null);
   const [n, setN] = useState(0);
   const reload = () => setN((x) => x + 1);
   const flip = useModuleSwitch((id, on) => setSt((s) => withSwitch(s, id, on, true)));
@@ -251,6 +284,8 @@ export function HorizonLegacyCard({ g }: { g: GameView }) {
     setError(null);
     h.status(g.id, dir).then(setSt).catch((e) => { setSt(null); setError(String(e)); });
   }, [g.id, dir, n]);
+  // The Home list of active mods shows what this card shows.
+  useEffect(() => { if (st) noteHorizonStatus(g.id, st); }, [g.id, st]);
 
   if (!isNative || !h) return null;
   const where: HhWhere = { game: g.id, dir };
@@ -265,7 +300,11 @@ export function HorizonLegacyCard({ g }: { g: GameView }) {
     const a = ask;
     setAsk(null);
     setBusy(a.kind);
-    if (a.kind === 'install') done(await h.apply(g.id, dir));
+    if (a.kind === 'install') {
+      const r = await h.apply(g.id, dir);
+      done(r);
+      if (r.ok) void offerLook(g.id, dir);
+    }
     else if (a.kind === 'remove') done(await h.remove(g.id, dir, a.restore));
     else if (a.kind === 'putback') done(await h.remove(g.id, dir, true));
     else done(await h.restore(g.id, dir, a.backup.id));
@@ -274,6 +313,14 @@ export function HorizonLegacyCard({ g }: { g: GameView }) {
     if (kind === 'toggle') { flip(where, p); return; }
     setBusy('p:' + p.id);
     done(kind === 'install' ? await h.pluginInstall(where, p.id) : await h.pluginRemove(where, p.id));
+  };
+  // First setup after an install: only with a client that has the look keys and while nothing was chosen yet.
+  const offerLook = async (game: string, d: string) => {
+    try {
+      const s = await h.status(game, d);
+      if (!versionAtLeast(s.installed) || !h.lookGet) return;
+      if (!(await h.lookGet({ game, dir: d })).configured) setLook({ first: true });
+    } catch { /* the step is optional */ }
   };
   const starting = !!hub.launching[g.id] && hub.launching[g.id] !== 'running';
   const play = (safe: boolean) => { void hub.play(g.id, null, false, null, () => h.play(where, safe, g.name)); };
@@ -302,7 +349,10 @@ export function HorizonLegacyCard({ g }: { g: GameView }) {
           {installed && <span className="dim small hh-ver">{st!.installed}</span>}
           {targets && targets.length > 1 && target && <span className="dim small ellip hh-where" title={dir}>{target.kind === 'instance' ? target.label : target.label || dir}</span>}
         </>}
-        update={installed && st?.update ? <button className="btn primary sm" disabled={!!busy} onClick={prepare} title={t('hh.updateTo', { v: st.source.version ?? '' })}><RefreshCw size={14} /> {t('common.update')}</button> : null}
+        update={<>
+          {hostOn && !!h.lookGet && versionAtLeast(st?.installed) && <button className="btn ghost sm" disabled={!!busy} onClick={() => setLook({ first: false })} title={t('hcs.lookTip')}><Palette size={14} /><span className="hh-lbl">{t('hcs.look')}</span></button>}
+          {installed && st?.update ? <button className="btn primary sm" disabled={!!busy} onClick={prepare} title={t('hh.updateTo', { v: st.source.version ?? '' })}><RefreshCw size={14} /><span className="hh-lbl">{t('common.update')}</span></button> : null}
+        </>}
         toggle={<Toggle on={hostOn} busy={switchBusy} disabled={!st} label={t('hh.title')} onChange={onSwitch} />} />
       {error && <PlainError text={t('hh.statusFailed')} details={error} />}
       {targets && targets.length === 0 && <p className="dim small">{t('hh.noTargets')}</p>}
@@ -374,19 +424,20 @@ export function HorizonLegacyCard({ g }: { g: GameView }) {
           </details>
         </div>
       )}
+      {look && <HorizonLook where={where} first={look.first} onClose={() => setLook(null)} />}
       {ask && st && (
         <Modal title={ask.kind === 'install' ? (ask.plan.installed ? t('hh.confirmUpdate', { v: ask.plan.version }) : t('hh.confirmInstall', { v: ask.plan.version })) : ask.kind === 'restore' ? t('hh.confirmRestore') : ask.kind === 'putback' ? t('hh.confirmPutBack') : t('hh.confirmRemove')}
           onClose={() => setAsk(null)}
           actions={<><button className="btn ghost" onClick={() => setAsk(null)}>{t('common.cancel')}</button><button className="btn primary" onClick={run}>{t('hh.go')}</button></>}>
           <div className="eswc-plan">
-            <p className="dim small">{t('hh.filesIn', { dir })}</p>
-            <ul>
-              {ask.kind === 'install' && ask.plan.files.map((f) => <li key={f.path}><code>{f.path.replace(/\//g, '\\')}</code> <span className={'pill tiny ' + (ACT_CLASS[f.action] ?? '')}>{t('hh.act.' + f.action)}</span></li>)}
+            {ask.kind === 'install' && <PlanFiles dir={dir} files={ask.plan.files} />}
+            {ask.kind !== 'install' && <p className="dim small">{t('hh.filesIn', { dir })}</p>}
+            {ask.kind !== 'install' && <ul>
               {(ask.kind === 'remove' || ask.kind === 'putback') && ['dinput8.dll', 'horizon\\host.dll'].map((f) => <li key={f}><code>{f}</code> <span className="pill tiny warn-pill">{t('hh.act.remove')}</span></li>)}
               {ask.kind === 'remove' && st.chained && <li><code>dinput8.chain.dll → dinput8.dll</code> <span className="pill tiny ok-pill">{t('hh.act.putback')}</span></li>}
               {ask.kind === 'putback' && st.previous?.files.map((f) => <li key={'p' + f}><code>{f}</code> <span className="pill tiny ok-pill">{t('hh.act.putback')}</span></li>)}
               {ask.kind === 'restore' && ask.backup.files.map((f) => <li key={f}><code>{f.replace(/\//g, '\\')}</code> <span className="pill tiny warn-pill">{t('hh.act.replace')}</span></li>)}
-            </ul>
+            </ul>}
             {ask.kind === 'install' && ask.plan.warnings.map((w) => <p key={w} className="small warn"><AlertTriangle size={13} /> {w}</p>)}
             {ask.kind === 'install' && ask.plan.chains && <p className="small"><Layers size={13} /> {t('hh.chains', { owner: owner(ask.plan.chains) })}</p>}
             {ask.kind === 'remove' && <p className="dim small">{t('hh.removeNote')}</p>}
@@ -415,6 +466,7 @@ export function HorizonForeverCard({ g, profile }: { g: GameView; profile: Profi
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [open, setOpen] = useOpen(g.id);
   const [adv, setAdv] = useState(false);
+  const [look, setLook] = useState<{ first: boolean; profile: string | null } | null>(null);
   const [n, setN] = useState(0);
   const reload = () => setN((x) => x + 1);
   const flip = useModuleSwitch((id, on) => setSt((s) => withSwitch(s, id, on)));
@@ -445,15 +497,26 @@ export function HorizonForeverCard({ g, profile }: { g: GameView; profile: Profi
     done(await h.tmlSetProfile(pname, !on));
   };
   const noSwitch = !st.tmloader || (installed && !pname);
+  // First setup after an install: only with a client that has the look keys and while nothing was chosen yet.
+  const offerLook = async (profile: string | null) => {
+    try {
+      const s = await h.tmlStatus(g.id, profile);
+      if (!versionAtLeast(s.installed[s.installed.length - 1]) || !h.lookGet) return;
+      if (!(await h.lookGet({ game: g.id, profile })).configured) setLook({ first: true, profile });
+    } catch { /* the step is optional */ }
+  };
   return (
     <section className={'panel hh-card' + (open ? ' open' : '')}>
       <HostRow open={open} setOpen={setOpen}
         extra={<>
-          <span className="pill tiny warn-pill"><FlaskConical size={11} /> {t('hh.experimental')}</span>
+          <span className="pill tiny warn-pill" title={t('hh.experimental')}><FlaskConical size={11} /><span className="hh-lbl"> {t('hh.experimental')}</span></span>
           {installed && <span className="dim small hh-ver">{st.installed[st.installed.length - 1]}</span>}
           {installed && pname && <span className="dim small ellip hh-where">{t('hh.inProfile', { profile: pname })}</span>}
         </>}
-        update={installed && st.update ? <button className="btn primary sm" disabled={!!busy || !st.source.tmlVersion} onClick={prepare} title={t('hh.updateTo', { v: st.source.tmlVersion ?? '' })}><RefreshCw size={14} /> {t('common.update')}</button> : null}
+        update={<>
+          {installed && on && !!h.lookGet && versionAtLeast(st.installed[st.installed.length - 1]) && <button className="btn ghost sm" disabled={!!busy} onClick={() => setLook({ first: false, profile: pname })} title={t('hcs.lookTip')}><Palette size={14} /><span className="hh-lbl">{t('hcs.look')}</span></button>}
+          {installed && st.update ? <button className="btn primary sm" disabled={!!busy || !st.source.tmlVersion} onClick={prepare} title={t('hh.updateTo', { v: st.source.tmlVersion ?? '' })}><RefreshCw size={14} /><span className="hh-lbl">{t('common.update')}</span></button> : null}
+        </>}
         toggle={<Toggle on={installed && on} busy={busy === 'install' || busy === 'tick' || busy === 'remove'} disabled={noSwitch}
           title={!st.tmloader ? t('hh.tmlNone') : installed && !pname ? t('hh.pickProfile') : undefined}
           label={pname ? t('hh.tmlOnIn', { profile: pname }) : t('hh.title')} onChange={onSwitch} />} />
@@ -484,18 +547,24 @@ export function HorizonForeverCard({ g, profile }: { g: GameView; profile: Profi
       )}
       {plan && (
         <Modal title={t('hh.confirmInstall', { v: plan.version })} onClose={() => setPlan(null)}
-          actions={<><button className="btn ghost" onClick={() => setPlan(null)}>{t('common.cancel')}</button><button className="btn primary" onClick={async () => { const p = pick; setPlan(null); setBusy('install'); done(await h.tmlApply(p)); }}>{t('hh.go')}</button></>}>
+          actions={<><button className="btn ghost" onClick={() => setPlan(null)}>{t('common.cancel')}</button><button className="btn primary" onClick={async () => { const p = pick; setPlan(null); setBusy('install'); const r = await h.tmlApply(p); done(r); if (r.ok) void offerLook(p[0] ?? pname); }}>{t('hh.go')}</button></>}>
           <div className="eswc-plan">
-            <p className="dim small">{t('hh.filesIn', { dir: plan.folder })}</p>
-            <ul>{plan.files.map((f) => <li key={f.path}><code>{f.path.replace(/\//g, '\\')}</code> <span className={'pill tiny ' + (ACT_CLASS[f.action] ?? '')}>{t('hh.act.' + f.action)}</span></li>)}</ul>
-            <p className="small">{t('hh.tmlProfiles')}</p>
-            {st.profiles.map((p) => (
-              <label key={p} className="check small"><input type="checkbox" checked={pick.includes(p)} onChange={(e) => setPick((x) => (e.target.checked ? [...x, p] : x.filter((y) => y !== p)))} /> {p}</label>
-            ))}
+            <p className="hh-pick-h">{t('hh.tmlProfiles')}</p>
+            <div className="hh-picks">
+              {st.profiles.map((p) => (
+                <label key={p} className={'hh-pick' + (pick.includes(p) ? ' on' : '')}>
+                  <input type="checkbox" checked={pick.includes(p)} onChange={(e) => setPick((x) => (e.target.checked ? [...x, p] : x.filter((y) => y !== p)))} />
+                  <span className="grow ellip">{p}</span>
+                  {p === pname && <span className="pill tiny muted">{t('hh.thisProfile')}</span>}
+                </label>
+              ))}
+            </div>
+            <PlanFiles dir={plan.folder} files={plan.files} />
             <p className="small warn"><FlaskConical size={13} /> {t('hh.tmlInstallNote')}</p>
           </div>
         </Modal>
       )}
+      {look && <HorizonLook where={{ game: g.id, profile: look.profile }} first={look.first} onClose={() => setLook(null)} />}
       {confirmRemove && (
         <Modal title={t('hh.confirmRemove')} onClose={() => setConfirmRemove(false)}
           actions={<><button className="btn ghost" onClick={() => setConfirmRemove(false)}>{t('common.cancel')}</button><button className="btn primary" onClick={async () => { setConfirmRemove(false); setBusy('remove'); done(await h.tmlRemove()); }}>{t('hh.go')}</button></>}>
