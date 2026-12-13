@@ -120,9 +120,20 @@ export function CatalogIcon({ c, size = 88 }: { c: { id: string; name: string; c
 }
 
 /** Openplanet plugin picture (openplanet.dev's thumbnail), else the generated tile. */
-function TileIcon({ url, name }: { url: string | null | undefined; name: string }) {
-  const fb = <GenIcon seed={name} glyph="puzzle" size={88} />;
-  return url ? <CachedImg url={url} className="tile-icon" style={{ width: 88, height: 88 }} fallback={fb} /> : fb;
+export function TileIcon({ url, name, size = 88 }: { url: string | null | undefined; name: string; size?: number }) {
+  const fb = <GenIcon seed={name} glyph="puzzle" size={size} />;
+  return url ? <CachedImg url={url} className="tile-icon" style={{ width: size, height: size }} fallback={fb} /> : fb;
+}
+
+/** Signed state, version and download count of a plugin (card and plugin page). */
+function OpSigned({ p }: { p: OpPlugin }) {
+  const t = useT();
+  return p.signed
+    ? <span className="pill tiny ok-pill" title={t('op.signedTip')}><ShieldCheck size={11} /> {t('op.signed')}{p.signType && p.signType !== 'regular' ? ` (${p.signType})` : ''}</span>
+    : <span className="pill tiny warn-pill" title={t('op.unsignedTip')}><ShieldAlert size={11} /> {t('op.unsigned')}</span>;
+}
+export function OpFacts({ p }: { p: OpPlugin }) {
+  return <><OpSigned p={p} /><span className="dim small">{p.version}</span><span className="dim small"><Download size={12} /> {fmtNum(p.downloads)}</span></>;
 }
 
 /** A catalog entry by id as a card model (game ids mapped), for tmhub:// links and catalog pages. */
@@ -213,9 +224,7 @@ export function OpCard({ p, page = false }: { p: OpPlugin; page?: boolean }) {
         <div className="modcard-title"><b title={p.name}>{p.name}</b><span className="dim">{p.authors.join(', ')}</span><SrcBadge src="openplanet" /></div>
         <p className="clamp2">{p.short}</p>
         <div className="modcard-tags">
-          <span className="mc-cats">{p.signed
-            ? <span className="pill tiny ok-pill" title={t('op.signedTip')}><ShieldCheck size={11} /> {t('op.signed')}{p.signType && p.signType !== 'regular' ? ` (${p.signType})` : ''}</span>
-            : <span className="pill tiny warn-pill" title={t('op.unsignedTip')}><ShieldAlert size={11} /> {t('op.unsigned')}</span>}</span>
+          <span className="mc-cats"><OpSigned p={p} /></span>
           {opGameIds(p).length > 0 && <span className="mc-games">{opGameIds(p).slice(0, 4).map((g) => <GameChip key={g} id={g} />)}</span>}
           <span className="dim small">{p.version}</span>
           <span className="dim small"><Download size={12} /> {fmtNum(p.downloads)}</span>

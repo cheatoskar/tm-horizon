@@ -8,7 +8,8 @@ import { GameArt, GameLogo, PlayButton, ProfileSelect, SectionHead } from '../ui
 import { NewsThumb } from '../ui/NewsThumb';
 import { useNews } from '../data/news';
 import { timeAgo } from '../data/model';
-import { useT } from '../i18n';
+import { tp, useT } from '../i18n';
+import { useLegacyActive } from '../data/legacyActive';
 
 export function Home() {
   const hub = useHubState();
@@ -16,9 +17,10 @@ export function Home() {
   // All news of all games (the game page lists the news of one game). As many as fit beside the left column
   // (useFillCount hides the ones that would be cut).
   const news = useNews(24).items.slice(0, 24);
-  const newsRef = useFillCount([news.length, hub.selectedGame]);
+  const newsRef = useFillCount();
   const startRef = useRef<HTMLElement>(null);
   const g = hub.game(hub.selectedGame);
+  const legacy = useLegacyActive(g);
   const installed = hub.games.filter((x) => x.installed);
   return (
     <div className="home">
@@ -26,7 +28,7 @@ export function Home() {
         <GameArt game={g} variant="hero" className="hero-art" />
         <div className="hero-shade" />
         <div className="hero-content">
-          <div className="hero-kicker">{t('family.' + g.family)} · {g.modSystem === 'None' ? t('common.noMods') : g.modSystem}</div>
+          <div className="hero-kicker">{t('family.' + g.family)} · {legacy && legacy.count > 0 ? tp('common.mods', legacy.count) : g.modSystem === 'None' ? t('common.noMods') : g.modSystem}</div>
           <GameLogo game={g} />
           <div className="hero-sub">
             {g.install ? <>{t('home.from', { source: sourceText(g.install.source, t).label })}{g.titleId && <> · {g.titleId}</>}</> : t('common.notInstalled')}
@@ -87,25 +89,30 @@ export function Home() {
 }
 
 /** Hides the children of a list that do not fit its height completely (the list is sized by its container,
- * not by its content); re-checks when the size or `deps` change. */
-function useFillCount(deps: unknown[]) {
+ * not by its content); re-checks after every render and when the size changes. */
+function useFillCount() {
   const ref = useRef<HTMLDivElement>(null);
+  // The cut-off check hides items with an inline style, and React keeps that style on a node when it moves in the
+  // list. So it runs after every render (not only when the count changes): a refreshed list of the same length
+  // would otherwise leave hidden nodes at the top, a blank gap above the items.
+  const fit = useRef(() => {});
+  fit.current = () => {
+    const box = ref.current;
+    if (!box) return;
+    const h = box.clientHeight;
+    for (const c of Array.from(box.children) as HTMLElement[]) {
+      c.style.visibility = '';
+      c.style.visibility = c.offsetTop + c.offsetHeight <= h + 1 ? '' : 'hidden';
+    }
+  };
+  useLayoutEffect(() => { fit.current(); });
   useLayoutEffect(() => {
     const box = ref.current;
     if (!box) return;
-    const fit = () => {
-      const h = box.clientHeight;
-      for (const c of Array.from(box.children) as HTMLElement[]) {
-        c.style.visibility = '';
-        c.style.visibility = c.offsetTop + c.offsetHeight <= h + 1 ? '' : 'hidden';
-      }
-    };
-    fit();
-    const ro = new ResizeObserver(fit);
+    const ro = new ResizeObserver(() => fit.current());
     ro.observe(box);
     return () => ro.disconnect();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
+  }, []);
   return ref;
 }
 

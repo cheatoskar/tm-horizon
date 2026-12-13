@@ -9,7 +9,9 @@
 //!
 //! Refused before any prompt: relative paths, paths with `"`, `%` or control characters (they could break
 //! out of the quoted cmd argument or expand variables), and targets in the protected ESWC folder
-//! (`fsx::blocked`).
+//! (`fsx::blocked`; a copy there that `fsx` identified as one without StarForce is a normal folder) and
+//! every dinput8.dll. Steps that cannot use this path (ESWC proxy mods, Horizon Client in an ESWC, Sunrise
+//! or Original folder, a hub loader dinput8.dll) refuse an admin-only folder up front (`refuse_admin_folder`).
 
 use std::path::{Path, PathBuf};
 
@@ -87,6 +89,18 @@ pub fn writable(dir: &Path) -> Result<bool, String> {
     }
 }
 
+/// Shown when a step that has no UAC path (it writes in several stages, or a dinput8.dll, which the
+/// elevated copy refuses) meets a game folder only an administrator may write.
+pub const ADMIN_FOLDER: &str = "This game folder needs admin rights (Program Files), so nothing was installed. Install the game in a folder like C:\\Games to use this.";
+
+/// Err(`ADMIN_FOLDER`) when the current user can't write `dir` (call it after the folder passed `fsx`).
+pub fn refuse_admin_folder(dir: &Path) -> Result<(), String> {
+    if cfg!(windows) && writable(dir) == Ok(false) {
+        return Err(ADMIN_FOLDER.into());
+    }
+    Ok(())
+}
+
 /// Runs the ops in one elevated `cmd.exe` (one UAC prompt) and waits. Errors: `cancelled` (the prompt was
 /// declined), `elevate:<os error>`, `failed:<exit code>`. Windows only.
 #[cfg(windows)]
@@ -160,9 +174,23 @@ mod tests {
         assert!(cmd_params(&[Op::Delete(r"C:\%TEMP%\d3d9.dll".into())]).unwrap_err().starts_with("unsafe"));
         assert!(cmd_params(&[Op::Delete("relative\\d3d9.dll".into())]).unwrap_err().starts_with("unsafe"));
         assert!(cmd_params(&[Op::Delete("C:\\a\nb".into())]).unwrap_err().starts_with("unsafe"));
+        let _g = crate::fsx::test_protect(&[], vec![]);
         let eswc = crate::fsx::eswc_protected_dir();
         assert_eq!(cmd_params(&[Op::Copy { from: r"C:\x\d3d9.dll".into(), to: eswc.join("d3d9.dll") }]).unwrap_err(), "blocked");
         assert_eq!(cmd_params(&[Op::Delete(eswc.join("d3d9.dll"))]).unwrap_err(), "blocked");
+    }
+
+    #[test]
+    fn identified_eswc_folder_takes_the_uac_copy_but_never_a_dinput8() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("TrackMania Nations ESWC");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("TmNationsESWC.exe"), b"MZ no StarForce").unwrap();
+        let _g = crate::fsx::test_protect(&[&root], vec![crate::fsx::test_variant("t", &[("TmNationsESWC.exe", b"MZ no StarForce")])]);
+        assert!(cmd_params(&[Op::Copy { from: r"C:\x\d3d9.dll".into(), to: root.join("d3d9.dll") }]).is_ok());
+        assert_eq!(cmd_params(&[Op::Copy { from: r"C:\x\dinput8.dll".into(), to: root.join("dinput8.dll") }]).unwrap_err(), "blocked");
+        std::fs::write(root.join("TmNationsESWC.exe"), b"MZ .sforce3").unwrap();
+        assert_eq!(cmd_params(&[Op::Copy { from: r"C:\x\d3d9.dll".into(), to: root.join("d3d9.dll") }]).unwrap_err(), "blocked");
     }
 
     #[test]
@@ -173,5 +201,7 @@ mod tests {
         std::fs::write(t.path().join(".tmhub-write-probe"), b"left over").unwrap();
         assert_eq!(writable(t.path()), Ok(true));
         assert!(writable(&t.path().join("missing")).is_err());
+        assert_eq!(refuse_admin_folder(t.path()), Ok(()));
+        assert_eq!(refuse_admin_folder(&t.path().join("missing")), Ok(()), "only a real access denial refuses");
     }
 }

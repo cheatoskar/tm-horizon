@@ -2,12 +2,18 @@
 //! and the map router goes through here.
 //!
 //! Hard rules (same as scanner/scan.mjs):
-//! - Nothing inside the StarForce-protected "Program Files (x86)\TrackMania Nations ESWC" is
-//!   ever opened, listed, hashed or started. Only the folder itself may be checked for existence.
+//! - "Program Files (x86)\TrackMania Nations ESWC" is where Nadeo's StarForce-protected original
+//!   installs. Nothing inside it is opened, listed, written or started, with one exception: the
+//!   files named in `data/eswc-no-starforce.json` (the game exe and its Nadeo launcher) may be read
+//!   and hashed. When all files of one listed variant match (a copy without StarForce, e.g. the 1.80
+//!   unofficial patch), the folder is a normal ESWC folder; otherwise it stays blocked. tmn.exe and
+//!   tmn.dll are StarForce's own files (the same in the original), so they never identify anything.
 //! - No file named dinput8.dll is ever read, written, hashed or listed into results.
 
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
-use std::time::SystemTime;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
 pub fn eswc_protected_dir() -> PathBuf {
     crate::platform::program_files_x86().join("TrackMania Nations ESWC")
@@ -198,7 +204,7 @@ fn walk(lex: &Path) -> Walk {
 /// The protected ESWC folder, as written and with Program Files (x86) resolved by the file
 /// system (the folder itself is never opened for this).
 fn protected_dirs() -> &'static [String] {
-    static DIRS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    static DIRS: OnceLock<Vec<String>> = OnceLock::new();
     DIRS.get_or_init(|| {
         let d = eswc_protected_dir();
         let mut v = vec![norm(&clean(&d))];
@@ -213,8 +219,38 @@ fn protected_dirs() -> &'static [String] {
 }
 
 fn lexical_blocked(clean_path: &Path) -> bool {
-    let c = norm(clean_path);
-    is_dinput8(clean_path) || protected_dirs().iter().any(|d| c == *d || c.starts_with(&format!("{d}\\"))) || other_os_protected(&c)
+    if is_dinput8(clean_path) {
+        return true;
+    }
+    match protected_roots(clean_path) {
+        None => false,
+        // Inside, but no folder to identify (odd `..` spellings): blocked.
+        Some(roots) => roots.is_empty() || !roots.iter().all(|r| cleared(r)),
+    }
+}
+
+/// Is `normed` (a `norm` string) the protected folder or inside it?
+fn in_protected(normed: &str) -> bool {
+    let hit = |d: &String| normed == d || normed.starts_with(&format!("{d}\\"));
+    protected_dirs().iter().any(hit) || test_dirs().iter().any(hit) || other_os_protected(normed)
+}
+
+/// The protected folders a cleaned path is or lies in, as paths spelled like the input (shortest
+/// first); None when it is not in one. Lexical only: no disk access.
+fn protected_roots(clean_path: &Path) -> Option<Vec<PathBuf>> {
+    if !in_protected(&norm(clean_path)) {
+        return None;
+    }
+    let anc: Vec<&Path> = clean_path.ancestors().collect();
+    let mut out: Vec<PathBuf> = Vec::new();
+    for a in anc.into_iter().rev() {
+        let n = norm(a);
+        let root = protected_dirs().contains(&n) || test_dirs().contains(&n) || other_os_root(&n);
+        if root && !out.iter().any(|o| norm(o) == n) {
+            out.push(a.to_path_buf());
+        }
+    }
+    Some(out)
 }
 
 /// Linux (and WSL, where /mnt/c is the Windows drive): the StarForce folder under any
@@ -226,9 +262,382 @@ fn other_os_protected(normed: &str) -> bool {
     n.match_indices(key).any(|(i, _)| matches!(n[i + key.len()..].chars().next(), None | Some('\\')))
 }
 
+#[cfg(not(windows))]
+fn other_os_root(normed: &str) -> bool {
+    normed.replace('/', r"\").ends_with(r"\program files (x86)\trackmania nations eswc")
+}
+
 #[cfg(windows)]
 fn other_os_protected(_normed: &str) -> bool {
     false
+}
+
+#[cfg(windows)]
+fn other_os_root(_normed: &str) -> bool {
+    false
+}
+
+// ------------------------------------------------------------------ ESWC copies without StarForce
+
+/// One build without StarForce: file name in the folder -> SHA-256 (lower-case hex).
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct Variant {
+    pub name: String,
+    pub files: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(serde::Deserialize)]
+struct AllowFile {
+    variants: Vec<Variant>,
+}
+
+/// The allowlist, `data/eswc-no-starforce.json` (scanner/scan.mjs reads the same file).
+pub fn eswc_allowlist() -> &'static [Variant] {
+    static V: OnceLock<Vec<Variant>> = OnceLock::new();
+    V.get_or_init(|| parse_allowlist(include_str!("../data/eswc-no-starforce.json")))
+}
+
+/// Variants whose every file name is a plain name in the folder (never a dinput8.dll) with a full hash.
+fn parse_allowlist(json: &str) -> Vec<Variant> {
+    let f: AllowFile = serde_json::from_str(json).expect("eswc-no-starforce.json");
+    f.variants.into_iter().filter(|v| !v.files.is_empty() && v.files.iter().all(|(n, h)| ident_name_ok(n) && h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()))).collect()
+}
+
+fn ident_name_ok(n: &str) -> bool {
+    !n.is_empty() && !n.contains(['/', '\\', ':']) && n.trim_end_matches(['.', ' ']) == n && !is_dinput8(Path::new(n))
+}
+
+/// The files identification reads (union of all variants), as named in the allowlist.
+fn ident_names(allow: &[Variant]) -> Vec<String> {
+    let mut v: Vec<String> = allow.iter().flat_map(|x| x.files.keys().cloned()).filter(|n| ident_name_ok(n)).collect();
+    v.sort_by_key(|n| n.to_lowercase());
+    v.dedup_by_key(|n| n.to_lowercase());
+    v
+}
+
+/// Reads one identification file: a regular file (no link or junction), at most 64 MB.
+fn read_ident(p: &Path) -> Option<Vec<u8>> {
+    open_ident(p, false).map(|(_, b)| b)
+}
+
+const IDENT_MAX: u64 = 64 << 20;
+
+/// Opens one identification file without following a link (Windows: the reparse point itself, Unix:
+/// O_NOFOLLOW, and O_NONBLOCK so a FIFO cannot hang), checks on the open handle that it is a regular file
+/// of at most 64 MB and reads at most that. `exclusive`: others may only read it while the handle is open
+/// (Windows), so the file cannot be replaced or deleted before a start.
+fn open_ident(p: &Path, exclusive: bool) -> Option<(std::fs::File, Vec<u8>)> {
+    use std::io::Read;
+    let mut o = std::fs::OpenOptions::new();
+    o.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        o.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        o.share_mode(if exclusive { 1 } else { 7 });
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let _ = exclusive;
+        o.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let f = o.open(p).ok()?;
+    let m = f.metadata().ok()?;
+    if !m.is_file() || m.len() > IDENT_MAX {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return None;
+        }
+    }
+    let mut b = Vec::with_capacity(m.len() as usize);
+    (&f).take(IDENT_MAX + 1).read_to_end(&mut b).ok()?;
+    if b.len() as u64 > IDENT_MAX {
+        return None;
+    }
+    Some((f, b))
+}
+
+fn sha256_hex(b: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// The allowlisted variant the folder holds, None when there is none. Reads only the files the
+/// allowlist names (each once, through `read`), nothing else in the folder.
+pub fn identify_with(dir: &Path, allow: &[Variant], read: &mut dyn FnMut(&Path) -> Option<Vec<u8>>) -> Option<String> {
+    let mut hashes: HashMap<String, Option<String>> = HashMap::new();
+    'variant: for v in allow {
+        for (name, want) in &v.files {
+            if !ident_name_ok(name) {
+                continue 'variant;
+            }
+            let got = hashes.entry(name.to_lowercase()).or_insert_with(|| read(&dir.join(name)).map(|b| sha256_hex(&b)));
+            if !got.as_deref().is_some_and(|g| g.eq_ignore_ascii_case(want)) {
+                continue 'variant;
+            }
+        }
+        return Some(v.name.clone());
+    }
+    None
+}
+
+struct Ident {
+    at: Instant,
+    ok: bool,
+}
+
+fn ident_cache() -> &'static Mutex<HashMap<String, Ident>> {
+    static C: OnceLock<Mutex<HashMap<String, Ident>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Is this protected folder an allowlisted copy without StarForce? Cached for 5 s, then the files are
+/// hashed again (about 30 ms; size and time are not trusted). A start always checks fresh (`start_ok`).
+fn cleared(root: &Path) -> bool {
+    let allow = allowlist_now();
+    if allow.is_empty() {
+        return false;
+    }
+    let ttl = ident_ttl();
+    let key = format!("{:p}|{}", allow.as_ptr(), norm(root));
+    let mut cache = ident_cache().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(e) = cache.get(&key) {
+        if e.at.elapsed() < ttl {
+            return e.ok;
+        }
+    }
+    let ok = identify_with(root, allow, &mut read_ident).is_some();
+    cache.insert(key, Ident { at: Instant::now(), ok });
+    ok
+}
+
+fn forget_identification() {
+    ident_cache().lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
+/// Holds the files a start was checked against (Windows: open without write or delete sharing, so they
+/// cannot be swapped before the process starts). Keep it until the spawn returned.
+pub struct StartGuard {
+    _held: Vec<std::fs::File>,
+}
+
+/// The one check before any program is started. Refused: a blocked path, a StarForce exe (PE sections),
+/// and inside the protected ESWC folder anything but the exes of the variant that matches right now
+/// (identified again from the files, not from the cache), directly in the folder. So StarForce's tmn.exe
+/// in an identified copy never starts.
+pub fn start_ok(exe: &Path) -> Result<StartGuard, String> {
+    forget_identification();
+    let refuse = || Err(format!("Refusing to start {}", exe.display()));
+    if blocked(exe) {
+        return refuse();
+    }
+    let real = resolve(exe).unwrap_or_else(|| clean(exe));
+    let mut held = Vec::new();
+    if let Some(roots) = protected_roots(&real) {
+        let Some(root) = roots.last() else { return refuse() };
+        let (Some(parent), Some(name)) = (real.parent(), real.file_name().map(|n| n.to_string_lossy().into_owned())) else { return refuse() };
+        if norm(parent) != norm(root) {
+            return refuse();
+        }
+        let allow = allowlist_now();
+        let mut read = |p: &Path| {
+            let (f, b) = open_ident(p, true)?;
+            held.push(f);
+            Some(b)
+        };
+        let Some(v) = identify_with(root, allow, &mut read) else { return refuse() };
+        let listed = allow.iter().find(|x| x.name == v).is_some_and(|x| x.files.keys().any(|k| k.eq_ignore_ascii_case(&name)));
+        if !listed {
+            return refuse();
+        }
+    }
+    if starforce_exe(exe) {
+        return Err(STARFORCE_MSG.into());
+    }
+    Ok(StartGuard { _held: held })
+}
+
+/// `start_ok` for every program-like part of a command: the program and any argument that names an
+/// `.exe` (Wine and umu get the game exe as their first argument).
+pub fn start_ok_all<'a>(parts: impl IntoIterator<Item = &'a str>) -> Result<Vec<StartGuard>, String> {
+    let mut v = Vec::new();
+    for (i, p) in parts.into_iter().enumerate() {
+        if i == 0 || p.to_ascii_lowercase().trim_end_matches(['"', ' ', '.']).ends_with(".exe") {
+            v.push(start_ok(Path::new(p.trim_matches('"')))?);
+        }
+    }
+    Ok(v)
+}
+
+// ------------------------------------------------------------------ StarForce anywhere else
+
+/// Refusal for a StarForce copy (start, mods, copies).
+pub const STARFORCE_MSG: &str = "This is a version with StarForce copy protection; the hub doesn't start or change it.";
+
+/// Game exes looked at in a folder for StarForce (all TrackMania exes the scan knows).
+pub const STARFORCE_EXES: [&str; 6] = ["TmNationsESWC.exe", "TmSunrise.exe", "TmOriginal.exe", "TmForever.exe", "TrackMania.exe", "TmUnited.exe"];
+
+/// Section names of a PE image from its first bytes (the header, at most 4 KiB is read by callers).
+pub fn pe_sections(head: &[u8]) -> Option<Vec<String>> {
+    let u16_at = |o: usize| head.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize);
+    let u32_at = |o: usize| head.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
+    if !head.starts_with(b"MZ") {
+        return None;
+    }
+    let pe = u32_at(0x3c)?;
+    if head.get(pe..pe + 4)? != b"PE\0\0" {
+        return None;
+    }
+    let n = u16_at(pe + 6)?;
+    let table = pe + 24 + u16_at(pe + 20)?;
+    let mut out = Vec::new();
+    for i in 0..n.min(96) {
+        let raw = head.get(table + 40 * i..table + 40 * i + 8)?;
+        out.push(String::from_utf8_lossy(raw).trim_end_matches('\0').to_string());
+    }
+    Some(out)
+}
+
+/// A StarForce-protected image: a `.sforce*` section (StarForce 3 also adds `.brick` sections, which
+/// alone prove nothing).
+pub fn starforce_sections(sections: &[String]) -> bool {
+    sections.iter().any(|s| s.to_ascii_lowercase().starts_with(".sforce"))
+}
+
+/// Is this exe StarForce-protected? Reads only its first 4 KiB (the PE header). A blocked path counts.
+pub fn starforce_exe(exe: &Path) -> bool {
+    if blocked(exe) {
+        return true;
+    }
+    read_bytes_prefix(exe, 4096).and_then(|h| pe_sections(&h)).is_some_and(|s| starforce_sections(&s))
+}
+
+/// A game folder with a StarForce-protected game exe (or the blocked StarForce folder itself).
+pub fn starforce_dir(dir: &Path) -> bool {
+    blocked(dir) || STARFORCE_EXES.iter().any(|n| is_file(&dir.join(n)) && starforce_exe(&dir.join(n)))
+}
+
+/// `blocked`, with the identification of the protected folder done again from the files (before a
+/// game is started).
+pub fn blocked_fresh(p: &Path) -> bool {
+    forget_identification();
+    blocked(p)
+}
+
+/// Is the protected ESWC folder an allowlisted copy without StarForce (a normal ESWC folder)?
+pub fn eswc_protected_cleared() -> bool {
+    eswc_protected_exists() && !blocked(&eswc_protected_dir())
+}
+
+#[cfg(not(test))]
+fn allowlist_now() -> &'static [Variant] {
+    eswc_allowlist()
+}
+
+#[cfg(not(test))]
+fn test_dirs() -> Vec<String> {
+    Vec::new()
+}
+
+#[cfg(not(test))]
+fn ident_ttl() -> Duration {
+    Duration::from_secs(5)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: extra folders treated like the protected one, and the allowlist they use (this thread only).
+    static TEST_ESWC: std::cell::RefCell<Option<(Vec<String>, &'static [Variant])>> = const { std::cell::RefCell::new(None) };
+    /// Tests: cache window (0 unless a test sets the real one).
+    static TEST_TTL: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+}
+
+#[cfg(test)]
+fn ident_ttl() -> Duration {
+    if test_dirs().is_empty() {
+        Duration::from_secs(5)
+    } else {
+        TEST_TTL.with(|t| t.get())
+    }
+}
+
+/// Tests: use the real 5 s cache window on this thread (until the `test_protect` guard drops).
+#[cfg(test)]
+pub fn test_real_ttl() {
+    TEST_TTL.with(|t| t.set(Duration::from_secs(5)));
+}
+
+#[cfg(test)]
+fn allowlist_now() -> &'static [Variant] {
+    TEST_ESWC.with(|t| t.borrow().as_ref().map(|(_, a)| *a)).unwrap_or_else(eswc_allowlist)
+}
+
+#[cfg(test)]
+fn test_dirs() -> Vec<String> {
+    TEST_ESWC.with(|t| t.borrow().as_ref().map(|(d, _)| d.clone()).unwrap_or_default())
+}
+
+/// Tests: treat `dirs` like the protected ESWC folder with `allow` as the allowlist, on this thread,
+/// until the returned guard is dropped.
+#[cfg(test)]
+pub fn test_protect(dirs: &[&Path], allow: Vec<Variant>) -> TestProtect {
+    let allow: &'static [Variant] = Box::leak(allow.into_boxed_slice());
+    let mut v: Vec<String> = Vec::new();
+    for d in dirs {
+        v.push(norm(&clean(d)));
+        if let Ok(c) = std::fs::canonicalize(d) {
+            v.push(norm(&clean(&c)));
+        }
+    }
+    TEST_ESWC.with(|t| *t.borrow_mut() = Some((v, allow)));
+    TestProtect
+}
+
+#[cfg(test)]
+pub struct TestProtect;
+
+#[cfg(test)]
+impl Drop for TestProtect {
+    fn drop(&mut self) {
+        TEST_ESWC.with(|t| *t.borrow_mut() = None);
+        TEST_TTL.with(|t| t.set(Duration::ZERO));
+    }
+}
+
+/// Tests: a minimal PE image with these section names (header only, padded to 8 KiB).
+#[cfg(test)]
+pub fn test_pe(sections: &[&str]) -> Vec<u8> {
+    let mut b = vec![0u8; 8192];
+    b[0..2].copy_from_slice(b"MZ");
+    b[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+    b[0x80..0x84].copy_from_slice(b"PE\0\0");
+    b[0x84..0x86].copy_from_slice(&0x14cu16.to_le_bytes());
+    b[0x86..0x88].copy_from_slice(&(sections.len() as u16).to_le_bytes());
+    b[0x94..0x96].copy_from_slice(&0xe0u16.to_le_bytes());
+    let table = 0x80 + 24 + 0xe0;
+    for (i, s) in sections.iter().enumerate() {
+        let n = s.as_bytes();
+        b[table + 40 * i..table + 40 * i + n.len().min(8)].copy_from_slice(&n[..n.len().min(8)]);
+    }
+    b
+}
+
+/// The section names of the StarForce exe in Program Files and of the 1.80 patch (read on my PC).
+#[cfg(test)]
+pub const SF_SECTIONS: [&str; 8] = [".sforce3", ".RDATA", ".sforce3", ".idata", ".brick", ".rsrc", ".start", ".brick"];
+#[cfg(test)]
+pub const PATCHED_SECTIONS: [&str; 4] = [".text", ".rdata", ".data", ".rsrc"];
+
+#[cfg(test)]
+pub fn test_variant(name: &str, files: &[(&str, &[u8])]) -> Variant {
+    Variant { name: name.into(), files: files.iter().map(|(n, b)| (n.to_string(), sha256_hex(b))).collect() }
 }
 
 /// true when the path must not be touched at all. Checked on the cleaned path and, walking from
@@ -251,7 +660,7 @@ pub fn check(p: &Path) -> Result<(), String> {
     }
 }
 
-/// Existence check of the protected folder itself (the one allowed operation on it).
+/// Existence check of the protected folder itself (allowed whatever it holds).
 pub fn eswc_protected_exists() -> bool {
     eswc_protected_dir().is_dir()
 }
@@ -441,6 +850,8 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn protected_eswc_folder_is_blocked() {
+        // Empty allowlist: blocked whatever this PC has in the folder.
+        let _g = test_protect(&[], vec![]);
         let pf = crate::platform::program_files_x86();
         let inside = pf.join("TrackMania Nations ESWC").join("TmNationsESWC.exe");
         assert!(blocked(&inside));
@@ -456,6 +867,7 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn eswc_folder_blocked_on_linux_mounts_and_prefixes() {
+        let _g = test_protect(&[], vec![]);
         assert!(blocked(Path::new("/mnt/c/Program Files (x86)/TrackMania Nations ESWC/TmNationsESWC.exe")));
         assert!(blocked(Path::new("/mnt/c/Program Files (x86)/TrackMania Nations ESWC")));
         assert!(blocked(Path::new("/home/u/.wine/drive_c/program files (x86)/trackmania nations eswc/x.dll")));
@@ -482,6 +894,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn protected_folder_spellings_are_blocked() {
+        let _g = test_protect(&[], vec![]);
         let pf = crate::platform::program_files_x86();
         let pfs = pf.to_string_lossy().to_string();
         for p in [
@@ -544,6 +957,283 @@ mod tests {
         let a = stamp();
         let b = stamp();
         assert_ne!(a, b);
+    }
+
+    const EXE: &[u8] = b"MZ ESWC 1.80 without StarForce";
+    /// Same length as EXE, other bytes.
+    const SWAPPED: &[u8] = b"MZ .sforce3 SF build, same len";
+    const LAUNCHER: &[u8] = b"MZ Nadeo launcher";
+
+    /// Replaces a file by other bytes of the same length and puts its old modification time back.
+    fn swap_same_size(p: &Path, b: &[u8]) {
+        let old = std::fs::metadata(p).unwrap();
+        assert_eq!(old.len(), b.len() as u64, "same size");
+        std::fs::write(p, b).unwrap();
+        std::fs::File::options().write(true).open(p).unwrap().set_modified(old.modified().unwrap()).unwrap();
+        let new = std::fs::metadata(p).unwrap();
+        assert_eq!((new.len(), new.modified().unwrap()), (old.len(), old.modified().unwrap()));
+    }
+
+    #[test]
+    fn real_cache_window_but_starts_always_check_fresh() {
+        let t = tempfile::tempdir().unwrap();
+        let root = fake_eswc(t.path(), EXE);
+        let _g = test_protect(&[&root], allow());
+        test_real_ttl();
+        let exe = root.join("TmNationsESWC.exe");
+        assert!(!blocked(&exe));
+        swap_same_size(&exe, SWAPPED);
+        // Within the 5 s window the cached answer stands for reads ...
+        assert!(!blocked(&root.join("GameData").join("a.txt")));
+        // ... but a start identifies again from the files and refuses.
+        assert!(start_ok(&exe).is_err());
+        assert!(blocked(&exe), "the fresh check also replaced the cached answer");
+    }
+
+    #[test]
+    fn start_ok_allows_only_the_matched_exes() {
+        let t = tempfile::tempdir().unwrap();
+        let root = fake_eswc(t.path(), EXE);
+        std::fs::write(root.join("GameData").join("x.exe"), b"MZ").unwrap();
+        std::fs::write(root.join("other.exe"), b"MZ").unwrap();
+        let _g = test_protect(&[&root], allow());
+        assert!(start_ok(&root.join("TmNationsESWC.exe")).is_ok());
+        assert!(start_ok(&root.join("TmNationsESWCLauncher.exe")).is_ok());
+        for n in ["tmn.exe", "other.exe", "GameData/x.exe", "TMN.EXE"] {
+            assert!(start_ok(&root.join(n)).is_err(), "{n}: StarForce's driver setup or any other file never starts");
+        }
+        let tmn = root.join("tmn.exe").to_string_lossy().into_owned();
+        assert!(start_ok_all(["wine", tmn.as_str()]).is_err(), "also as the argument of a runner");
+        let exe = root.join("TmNationsESWC.exe").to_string_lossy().into_owned();
+        assert_eq!(start_ok_all(["wine", exe.as_str(), "/file=x"]).unwrap().len(), 2);
+        // A StarForce exe anywhere else.
+        let sf = t.path().join("retail");
+        std::fs::create_dir_all(&sf).unwrap();
+        std::fs::write(sf.join("TmNationsESWC.exe"), test_pe(&SF_SECTIONS)).unwrap();
+        assert_eq!(start_ok(&sf.join("TmNationsESWC.exe")).err().as_deref(), Some(STARFORCE_MSG));
+        std::fs::write(sf.join("Patched.exe"), test_pe(&PATCHED_SECTIONS)).unwrap();
+        assert!(start_ok(&sf.join("Patched.exe")).is_ok());
+    }
+
+    /// The checked exe is held without write or delete sharing until the start, and still starts.
+    #[cfg(windows)]
+    #[test]
+    fn start_guard_holds_the_exe_and_it_still_runs() {
+        let t = tempfile::tempdir().unwrap();
+        let sys = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())).join("System32").join("whoami.exe");
+        let bytes = std::fs::read(&sys).unwrap();
+        let root = fake_eswc(t.path(), &bytes);
+        let _p = test_protect(&[&root], vec![test_variant("whoami", &[("TmNationsESWC.exe", &bytes[..])])]);
+        let exe = root.join("TmNationsESWC.exe");
+        let g = start_ok(&exe).unwrap();
+        assert!(std::fs::OpenOptions::new().write(true).open(&exe).is_err(), "no writer while held");
+        assert!(std::fs::remove_file(&exe).is_err(), "no delete while held");
+        let out = std::process::Command::new(&exe).output().unwrap();
+        assert!(out.status.success());
+        drop(g);
+        assert!(std::fs::OpenOptions::new().write(true).open(&exe).is_ok());
+    }
+
+    #[test]
+    fn identification_never_follows_links_or_reads_special_files() {
+        let t = tempfile::tempdir().unwrap();
+        let real = t.path().join("real.exe");
+        std::fs::write(&real, EXE).unwrap();
+        assert_eq!(read_ident(&real).as_deref(), Some(EXE));
+        assert_eq!(read_ident(t.path()), None, "a folder");
+        let link = t.path().join("link.exe");
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_file(&real, &link).is_ok();
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(&real, &link).is_ok();
+        if made {
+            assert_eq!(read_ident(&link), None, "a link is not followed");
+        }
+        #[cfg(unix)]
+        {
+            let z = t.path().join("zero.exe");
+            std::os::unix::fs::symlink("/dev/zero", &z).unwrap();
+            assert_eq!(read_ident(&z), None);
+            let fifo = t.path().join("fifo.exe");
+            let c = std::ffi::CString::new(fifo.to_string_lossy().as_bytes()).unwrap();
+            if unsafe { libc::mkfifo(c.as_ptr(), 0o600) } == 0 {
+                assert_eq!(read_ident(&fifo), None, "a FIFO neither hangs nor counts");
+            }
+        }
+    }
+
+    /// A stand-in for the protected folder (`<tmp>\Program Files (x86)\TrackMania Nations ESWC`) with the
+    /// game exe `exe`, StarForce's tmn.exe/tmn.dll and some game data. Written before the folder is protected.
+    fn fake_eswc(t: &Path, exe: &[u8]) -> PathBuf {
+        let root = t.join("Program Files (x86)").join("TrackMania Nations ESWC");
+        std::fs::create_dir_all(root.join("GameData")).unwrap();
+        for (n, b) in [("TmNationsESWC.exe", exe), ("TmNationsESWCLauncher.exe", LAUNCHER), ("tmn.exe", b"MZ StarForce setup"), ("tmn.dll", b"MZ protect.dll"), ("GameData/a.txt", b"data")] {
+            std::fs::write(root.join(n), b).unwrap();
+        }
+        root
+    }
+
+    fn allow() -> Vec<Variant> {
+        vec![test_variant("test build", &[("TmNationsESWC.exe", EXE), ("TmNationsESWCLauncher.exe", LAUNCHER)])]
+    }
+
+    #[test]
+    fn builtin_allowlist_never_uses_starforce_files() {
+        let a = eswc_allowlist();
+        assert!(!a.is_empty());
+        for v in a {
+            for n in v.files.keys() {
+                // tmn.exe/tmn.dll are the same in the StarForce original: they must never identify a copy.
+                assert!(!["tmn.exe", "tmn.dll", "tmn.dat"].contains(&n.to_lowercase().as_str()), "{n}");
+            }
+            assert!(v.files.keys().any(|n| n.eq_ignore_ascii_case("TmNationsESWC.exe")), "the exe the hub starts is always checked");
+        }
+        // Bad entries are dropped: a dinput8.dll, a path, a short hash.
+        let bad = parse_allowlist(r#"{"variants":[{"name":"a","files":{"dinput8.dll":"00"}},{"name":"b","files":{"x/TmNationsESWC.exe":"0000000000000000000000000000000000000000000000000000000000000000"}},{"name":"c","files":{"TmNationsESWC.exe":"abc"}},{"name":"d","files":{}}]}"#);
+        assert!(bad.is_empty());
+    }
+
+    #[test]
+    fn identification_reads_only_the_named_files() {
+        let t = tempfile::tempdir().unwrap();
+        let root = fake_eswc(t.path(), EXE);
+        let mut read: Vec<String> = Vec::new();
+        let mut rec = |p: &Path| {
+            read.push(p.file_name().unwrap().to_string_lossy().into_owned());
+            read_ident(p)
+        };
+        let two = vec![test_variant("other", &[("TmNationsESWC.exe", b"MZ other")]), allow().remove(0)];
+        assert_eq!(identify_with(&root, &two, &mut rec).as_deref(), Some("test build"));
+        read.sort();
+        assert_eq!(read, ["TmNationsESWC.exe", "TmNationsESWCLauncher.exe"], "each named file once, nothing else");
+        // A mismatch stops at the first file.
+        let mut n = 0;
+        let sf = fake_eswc(&t.path().join("sf"), b"MZ .sforce3");
+        assert_eq!(identify_with(&sf, &allow(), &mut |p: &Path| {
+            n += 1;
+            read_ident(p)
+        }), None);
+        assert_eq!(n, 1);
+        assert_eq!(ident_names(&two), ["TmNationsESWC.exe", "TmNationsESWCLauncher.exe"]);
+    }
+
+    #[test]
+    fn allowlisted_copy_in_the_protected_folder_is_a_normal_folder() {
+        let t = tempfile::tempdir().unwrap();
+        let root = fake_eswc(t.path(), EXE);
+        let _g = test_protect(&[&root], allow());
+        assert!(!blocked(&root));
+        assert!(!blocked(&root.join("TmNationsESWC.exe")));
+        assert_eq!(read_string(&root.join("GameData").join("a.txt")).as_deref(), Some("data"));
+        assert!(list(&t.path().join("Program Files (x86)")).iter().any(|e| e.name == "TrackMania Nations ESWC"));
+        assert!(list(&root).len() >= 5);
+        write(&root.join("d3d9.dll"), b"MZ shader").unwrap();
+        // The other rules stay.
+        assert!(blocked(&root.join("dinput8.dll")));
+        assert!(blocked(&root.join("a.txt:stream")));
+        assert!(write(&root.join("dinput8.dll"), b"x").is_err());
+        // The exe changes to another build of the same size with the old time: blocked from the next check on
+        // (the files are hashed, size and time are not trusted).
+        swap_same_size(&root.join("TmNationsESWC.exe"), SWAPPED);
+        assert!(blocked(&root.join("GameData").join("a.txt")));
+        assert!(read_string(&root.join("GameData").join("a.txt")).is_none());
+        std::fs::write(root.join("TmNationsESWC.exe"), EXE).unwrap();
+        assert!(!blocked_fresh(&root.join("TmNationsESWC.exe")));
+        // The launcher missing: no full match, blocked.
+        std::fs::remove_file(root.join("TmNationsESWCLauncher.exe")).unwrap();
+        assert!(blocked(&root.join("TmNationsESWC.exe")));
+    }
+
+    #[test]
+    fn other_copy_in_the_protected_folder_stays_blocked() {
+        let t = tempfile::tempdir().unwrap();
+        let root = fake_eswc(t.path(), b"MZ .sforce3 StarForce original");
+        let _g = test_protect(&[&root], allow());
+        for p in [root.clone(), root.join("TmNationsESWC.exe"), root.join("tmn.exe"), root.join("GameData").join("a.txt")] {
+            assert!(blocked(&p), "{}", p.display());
+        }
+        assert!(read_string(&root.join("GameData").join("a.txt")).is_none());
+        assert!(list(&root).is_empty());
+        assert!(!list(&t.path().join("Program Files (x86)")).iter().any(|e| e.name == "TrackMania Nations ESWC"));
+        assert!(write(&root.join("d3d9.dll"), b"x").is_err());
+        assert!(!root.join("d3d9.dll").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn path_tricks_into_an_unidentified_folder_stay_blocked() {
+        let t = tempfile::tempdir().unwrap();
+        let root = fake_eswc(t.path(), b"MZ .sforce3 StarForce original");
+        let _g = test_protect(&[&root], allow());
+        let rs = root.to_string_lossy().to_string();
+        let parent = root.parent().unwrap().to_path_buf();
+        for p in [
+            format!(r"\\?\{rs}\TmNationsESWC.exe"),
+            format!(r"\\.\{rs}\TmNationsESWC.exe"),
+            format!(r"{rs}.\TmNationsESWC.exe"),
+            format!(r"{rs} \GameData\a.txt"),
+            format!(r"{}\Other\..\TrackMania Nations ESWC\a", parent.display()),
+            format!(r"{}/TRACKMANIA NATIONS ESWC/GameData", parent.display()),
+            format!(r"{rs}\GameData\a.txt:evil"),
+        ] {
+            assert!(blocked(Path::new(&p)), "{p}");
+        }
+        if let Some(short) = short_name(&root) {
+            assert!(blocked(&short.join("TmNationsESWC.exe")), "{}", short.display());
+        }
+        // A junction elsewhere pointing at the folder, and one at its parent.
+        let j = t.path().join("j");
+        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&j).arg(&root).output().map(|o| o.status.success()).unwrap_or(false);
+        if made {
+            assert!(blocked(&j.join("TmNationsESWC.exe")));
+            assert!(list(&j).is_empty());
+            let _ = std::fs::remove_dir(&j);
+        }
+        let jp = t.path().join("jp");
+        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&jp).arg(&parent).output().map(|o| o.status.success()).unwrap_or(false);
+        if made {
+            assert!(blocked(&jp.join("TrackMania Nations ESWC").join("a.txt")));
+            let _ = std::fs::remove_dir(&jp);
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn wine_prefix_copy_is_identified_by_the_same_files() {
+        let t = tempfile::tempdir().unwrap();
+        let ok = fake_eswc(&t.path().join("ok/drive_c"), EXE);
+        let sf = fake_eswc(&t.path().join("sf/drive_c"), b"MZ .sforce3");
+        let _g = test_protect(&[], allow());
+        assert!(!blocked(&ok.join("GameData/a.txt")));
+        assert!(blocked(&ok.join("dinput8.dll")));
+        assert!(blocked(&sf.join("GameData/a.txt")));
+        assert!(blocked(&sf));
+    }
+
+    #[test]
+    fn starforce_exe_is_found_by_its_pe_sections() {
+        let sf: Vec<String> = SF_SECTIONS.iter().map(|s| s.to_string()).collect();
+        assert_eq!(pe_sections(&test_pe(&SF_SECTIONS)).unwrap(), sf);
+        assert!(starforce_sections(&sf));
+        assert!(!starforce_sections(&PATCHED_SECTIONS.map(String::from)));
+        assert!(!starforce_sections(&[".text".into(), ".brick".into()]), ".brick alone proves nothing");
+        assert_eq!(pe_sections(b"MZ too short"), None);
+        assert_eq!(pe_sections(b"not a PE at all"), None);
+        // On disk: only the header is read; a StarForce exe makes its folder a StarForce game.
+        let t = tempfile::tempdir().unwrap();
+        let (a, b, c) = (t.path().join("sf"), t.path().join("patched"), t.path().join("none"));
+        for d in [&a, &b, &c] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let mut big = test_pe(&SF_SECTIONS);
+        big.extend(vec![0x41u8; 1 << 20]);
+        std::fs::write(a.join("TmNationsESWC.exe"), &big).unwrap();
+        std::fs::write(b.join("TmNationsESWC.exe"), test_pe(&PATCHED_SECTIONS)).unwrap();
+        std::fs::write(c.join("readme.txt"), b"x").unwrap();
+        assert!(starforce_exe(&a.join("TmNationsESWC.exe")) && !starforce_exe(&b.join("TmNationsESWC.exe")));
+        assert!(starforce_dir(&a) && !starforce_dir(&b) && !starforce_dir(&c));
+        std::fs::write(c.join("TmSunrise.exe"), test_pe(&[".text", ".sforce4"])).unwrap();
+        assert!(starforce_dir(&c), "any TrackMania exe, any StarForce version");
     }
 
     #[test]

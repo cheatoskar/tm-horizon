@@ -13,13 +13,14 @@ import { CatalogInstallDialog } from '../ui/CatalogInstall';
 import { EswcMods } from '../ui/EswcMods';
 import { OpenplanetCard } from '../ui/OpenplanetSetup';
 import { ReadmeView, ReleasesList, useReleases } from './ModDoc';
-import { CatalogIcon, ESWC_PROXY_IDS, OPENPLANET_ID, OpCard, OpInstalledPlugins, SrcBadge, catalogSrc, opGameOf, useOpPlugins, type CatalogMod } from './ModSources';
+import { CatalogIcon, ESWC_PROXY_IDS, OPENPLANET_ID, OpFacts, OpInstalledPlugins, TileIcon, SrcBadge, catalogSrc, opGameOf, useOpPlugins, type CatalogMod } from './ModSources';
 import { useT } from '../i18n';
 import { RelatedSection } from '../ui/Related';
 import { companionOf, relatedLinksOf } from '../data/links';
 import { ModShowcase, clickInstall } from '../ui/ModShowcase';
 import { showcaseFor } from '../data/showcase';
 import { HubClaimPanel } from '../ui/HubAccount';
+import { OpPluginActions } from '../ui/OpPluginActions';
 
 /** GitHub repository of a catalog entry (its github field, or a github.com link). */
 export function catalogRepo(c: Pick<CatalogMod, 'github' | 'url' | 'urls'>): string | undefined {
@@ -152,17 +153,25 @@ export function OpPluginPage({ id }: { id: number }) {
       {all && !p && <p>{t('mods.notFound')}</p>}
       {p && (
         <>
-          <h1>{p.name}</h1>
-          <div className="modlist"><OpCard p={p} page /></div>
-          <div className="detail-grid">
-            <div className="col">
-              <section className="panel">
-                <p className="lead">{p.short}</p>
-                <button className="btn ghost sm" onClick={() => backend.openExternal(p.page)}><ExternalLink size={14} /> {t('catpage.opPage')}</button>
-              </section>
+          <div className="detail-head panel">
+            <TileIcon url={p.image} name={p.name || 'OP'} size={104} />
+            <div className="detail-title">
+              <h1>{p.name}</h1>
+              <p className="dim">{p.short}</p>
+              <div className="detail-stats">
+                {p.authors.length > 0 && <span>{p.authors.join(', ')}</span>}
+                <SrcBadge src="openplanet" />
+                <OpFacts p={p} />
+              </div>
             </div>
+            <div className="detail-actions">
+              <OpPluginActions p={p} layout="page" />
+              <button className="btn ghost" onClick={() => backend.openExternal(p.page)} title={p.page}><ExternalLink size={15} /> openplanet.dev</button>
+            </div>
+          </div>
+          <div className="detail-grid">
+            <div className="col"><OpenplanetCard game={opGameOf(p)} /></div>
             <div className="col side">
-              <OpenplanetCard game={opGameOf(p)} />
               <section className="panel">
                 <SectionHead title={t('game.opPlugins')} />
                 <OpInstalledPlugins game={opGameOf(p)} compact />

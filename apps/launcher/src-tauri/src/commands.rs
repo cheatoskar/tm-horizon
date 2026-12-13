@@ -244,9 +244,10 @@ pub(crate) fn execute(app: &AppHandle, target: &LaunchTarget) -> Result<(), Stri
             None => app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string()),
         },
         LaunchTarget::Exe { exe, args, cwd } => {
-            if fsx::blocked(exe) {
-                return Err("Refusing to start this file".into());
-            }
+            // Fresh check: the ESWC folder's exe is hashed again right before it starts.
+            // Fresh check (the ESWC folder is identified again), StarForce exes anywhere, and in the
+            // protected folder only the matched variant's exes; platform::spawn checks the same again.
+            let _g = fsx::start_ok(exe)?;
             // A Defender block (os error 5/225/226 on a file Defender has a detection for) gets its own message.
             platform::spawn(&launch::wrap(&runner(), exe, args, cwd.as_deref()))
                 .map(|_| ())

@@ -9,6 +9,9 @@ import { backend, isNative } from '../data/backend';
 import type { GameView } from '../data/types';
 import { useT } from '../i18n';
 
+/** TMN-X guide thread with the ESWC version that runs without StarForce. */
+const ESWC_WIN10 = 'https://nations.tm-exchange.com/threadshow/2152014';
+
 function Card({ g, secs, fmt }: { g: GameView; secs: number; fmt: (s: number) => string }) {
   const hub = useHubState();
   const t = useT();
@@ -93,16 +96,19 @@ export function Library() {
           )}
         </>
       )}
-      {eswc.unsupported && (
-        <div className="notice">
+      {eswc.unsupported?.map((u) => (
+        <div className="notice" key={u.path}>
           <ShieldAlert size={18} />
           <div>
             <b>TrackMania Nations ESWC (original)</b>
-            <span className="dim"> · {eswc.unsupported.path}</span>
-            <div className="dim small">{t('library.eswcUnsupported')}</div>
+            <span className="dim"> · {u.path}</span>
+            <div className="dim small">
+              {t('library.eswcUnsupported')}{' '}
+              <button className="linkish small" title={ESWC_WIN10} onClick={() => backend.openExternal(ESWC_WIN10)}>{t('library.eswcWin10')}</button>
+            </div>
           </div>
         </div>
-      )}
+      ))}
     </div>
   );
 }

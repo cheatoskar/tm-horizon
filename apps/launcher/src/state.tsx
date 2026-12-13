@@ -43,8 +43,9 @@ export type Dialog =
   | { kind: 'import'; pack?: Pack | null }
   | { kind: 'install'; modId: string };
 
-/** TAS tools are offline only (TMX rules): profiles with TMInterface on. */
-export const isTasProfile = (p: Profile | null | undefined) => !!p?.mods.some((m) => m.id === 'TMInterface');
+import { isTasProfile, profileFits, profilesShown, type HubMode } from './data/profileMode';
+export { isTasProfile, profileFits, tasOnly } from './data/profileMode';
+export type { HubMode };
 
 /** Play mode or TAS mode. TAS mode is a focus, not a smaller launcher: every page stays, Home becomes
  * the TAS tools page, Forever uses profiles with TMInterface, server joins are blocked and the accent
@@ -53,9 +54,6 @@ export type LaunchStep = 'starting' | 'tmloader' | 'waiting' | 'running';
 /** Small per-viewer preferences in the browser preview (the app keeps them in settings.json). */
 export const loadPref = (k: string): string => { try { return localStorage.getItem(k) ?? ''; } catch { return ''; } };
 export const savePref = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
-export type HubMode = 'play' | 'tas';
-/** Whether a profile belongs to the current mode (only Forever profiles are split by mode). */
-export const profileFits = (p: Profile, mode: HubMode) => p.game !== 'forever' || (mode === 'tas' ? isTasProfile(p) : !isTasProfile(p));
 /** Theme and accent colour: settings.json in the app, localStorage in the browser preview. */
 export interface Look { theme: 'dark' | 'midnight' | 'light'; accent: string; density: 'normal' | 'compact'; /** Mods page: cards or compact rows. */ modsView: 'tiles' | 'list' }
 export const ACCENTS = ['orange', 'blue', 'green', 'purple', 'red', 'teal', 'game'] as const;
@@ -260,8 +258,10 @@ function useHub() {
     return off;
   }, [handleLinks, toast, dismiss]);
 
-  // Forever: play mode never lists a profile with TMInterface, TAS mode lists only those.
+  // Forever: play mode never selects a profile with TMInterface (profilesFor); it only shows them,
+  // marked, in lists (shownFor). TAS mode lists only those.
   const profilesFor = useCallback((gameId: string) => profiles.filter((p) => p.game === profileGameKey(gameId) && profileFits(p, mode)), [profiles, mode]);
+  const shownFor = useCallback((gameId: string) => profilesShown(profiles.filter((p) => p.game === profileGameKey(gameId)), mode), [profiles, mode]);
   const activeKey = useCallback((gameKey: string) => (mode === 'tas' ? gameKey + ':tas' : gameKey), [mode]);
   const profileFor = useCallback((gameId: string) => {
     const list = profilesFor(gameId);
@@ -272,6 +272,12 @@ function useHub() {
   const selectProfile = useCallback((gameKey: string, id: string) => {
     setActiveProfile((a) => ({ ...a, [activeKey(gameKey)]: id }));
   }, [activeKey]);
+
+  /** A profile with TMInterface starts in TAS mode: switch there with it selected. */
+  const openInTas = useCallback((gameKey: string, id: string) => {
+    setActiveProfile((a) => ({ ...a, [gameKey + ':tas']: id }));
+    setMode('tas');
+  }, [setMode]);
 
   const game = useCallback((id: string) => games.find((g) => g.id === id)!, [games]);
   autoPlay.current = (info: WebDownload) => {
@@ -447,7 +453,7 @@ function useHub() {
 
   return {
     snapshot, index, games, mods, profiles, setProfiles, route, selectedGame, setSelectedGame,
-    activeProfile, setActiveProfile, selectProfile, mode, setMode, look, setLook, hiddenPages, setHiddenPages, toasts, toast, dismiss, profilesFor, profileFor, game, commandFor, play,
+    activeProfile, setActiveProfile, selectProfile, mode, setMode, look, setLook, hiddenPages, setHiddenPages, toasts, toast, dismiss, profilesFor, shownFor, openInTas, profileFor, game, commandFor, play,
     updateProfile, toggleMod, modPending, launching, confirm, setConfirm, dialog, setDialog, downloads, setDownloads, webUrl, webLoading, pendingWeb, setPendingWeb,
     busy, setBusy, driveScan, setDriveScan, hubVersion, instances, reloadInstances,
   };

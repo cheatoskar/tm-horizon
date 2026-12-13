@@ -579,11 +579,27 @@ impl Bridge {
         self.notify_ui();
     }
 
-    /// A notification for every paired game (upload finished, mod update, server event).
+    /// A notification for every paired game (mod update, server event).
     pub fn push(&self, kind: &str, level: &str, title: &str, text: &str) {
+        self.push_for(None, kind, level, title, text);
+    }
+
+    /// A notification for one game only (`game`: its bridge site code, "tmnf", "tmn", ...; None: every game).
+    /// An upload result belongs to the game whose replay it was (2026-12-07: a TMNF upload's "Upload failed"
+    /// showed in Sunrise).
+    pub fn push_for(&self, game: Option<&str>, kind: &str, level: &str, title: &str, text: &str) {
         let mut i = self.inner.lock().unwrap();
         i.next_event += 1;
-        let ev = Event { id: i.next_event, kind: kind.into(), level: level.into(), title: title.chars().take(120).collect(), text: text.chars().take(240).collect(), at: now_ms(), game: None, path: None };
+        let ev = Event {
+            id: i.next_event,
+            kind: kind.into(),
+            level: level.into(),
+            title: title.chars().take(120).collect(),
+            text: text.chars().take(240).collect(),
+            at: now_ms(),
+            game: game.map(str::to_string),
+            path: None,
+        };
         i.events.push_back(ev);
         let now = now_ms();
         while i.events.len() > EVENTS_MAX || i.events.front().is_some_and(|e| e.at + EVENTS_KEEP_MS < now) {
@@ -685,12 +701,19 @@ impl Bridge {
     }
 
     fn events(&self, r: &Request) -> Answer {
-        {
+        let game = {
             let mut i = self.inner.lock().unwrap();
             let game = i.paired.iter().find(|p| p.key == r.key).map(|p| p.game.clone()).unwrap_or_default();
             let play_map = r.query.get("caps").is_some_and(|c| c.split(',').any(|x| x == "play_map"));
-            i.live.insert(r.key.clone(), Live { game, seen: now_ms(), play_map, pid: parse_pid(r.query.get("pid")) });
-        }
+            i.live.insert(r.key.clone(), Live { game: game.clone(), seen: now_ms(), play_map, pid: parse_pid(r.query.get("pid")) });
+            game
+        };
+        // An event for one game (an upload result, play_map) only reaches that game. TMNF and TMUF count as one: they
+        // share the replay folder, an upload's game names the exchange (not the exe that drove it), and the host pairs
+        // TMLoader's exe as "tmnf" but United's own exe as "tmuf" (bridge_game sends both as "tmnf").
+        let forever = |g: &str| if g == "tmuf" { "tmnf".to_string() } else { g.to_string() };
+        let me = forever(&game);
+        let mine = |e: &Event| e.game.as_deref().is_none_or(|g| forever(g) == me);
         let Some(since) = r.query.get("since").and_then(|s| s.parse::<u64>().ok()) else {
             let last = self.inner.lock().unwrap().next_event;
             return Answer::json(200, json!({ "ok": true, "last": last, "events": [] }));
@@ -699,7 +722,7 @@ impl Bridge {
         let deadline = Instant::now() + Duration::from_secs(wait);
         let mut i = self.inner.lock().unwrap();
         loop {
-            let evs: Vec<&Event> = i.events.iter().filter(|e| e.id > since).collect();
+            let evs: Vec<&Event> = i.events.iter().filter(|e| e.id > since && mine(e)).collect();
             if !evs.is_empty() || Instant::now() >= deadline {
                 let last = i.next_event.max(since);
                 return Answer::json(200, json!({ "ok": true, "last": last, "events": evs }));
@@ -1134,13 +1157,29 @@ pub fn notify_updates(list: &[crate::updates::UpdateInfo]) {
     }
 }
 
-/// An upload result (tmxupload history entry) as a notification.
+/// The bridge site code a game's Horizon Client pairs with, for a launcher game id. United Forever runs
+/// TMLoader's TmForever.exe and pairs as "tmnf" too.
+pub fn bridge_game(launcher_game: &str) -> Option<&'static str> {
+    Some(match launcher_game {
+        "tmnf" | "tmuf" => "tmnf",
+        "tmn-eswc" => "tmn",
+        "tm-sunrise" => "tms",
+        "tm-original" => "tmo",
+        _ => return None,
+    })
+}
+
+/// An upload result (tmxupload history entry) as a notification, only to the game the replay came from
+/// (an unknown game: to every game, as before).
 pub fn notify_upload(h: &crate::tmxupload::HistoryEntry) {
     let map = if h.map.is_empty() { "Replay".to_string() } else { h.map.clone() };
-    match h.result.as_str() {
-        "ok" => notify("upload", "ok", "Replay uploaded to TMX", &map),
-        "skipped" => {}
-        _ => notify("upload", "error", "Upload failed", &format!("{map}: {}", h.detail)),
+    let (level, title, text) = match h.result.as_str() {
+        "ok" => ("ok", "Replay uploaded to TMX", map),
+        "skipped" => return,
+        _ => ("error", "Upload failed", format!("{map}: {}", h.detail)),
+    };
+    if let Some(b) = GLOBAL.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        b.push_for(bridge_game(&h.game), "upload", level, title, &text);
     }
 }
 
@@ -1351,6 +1390,31 @@ mod tests {
         b.push("mod", "info", "Mod update available", "x 1.2");
         let v: Value = serde_json::from_slice(&t.join().unwrap().body).unwrap();
         assert_eq!(v["events"][0]["kind"], "mod");
+    }
+
+    #[test]
+    fn upload_result_only_to_its_game() {
+        // 2026-12-07: a TMNF upload's "Upload failed" showed in Sunrise
+        let b = bridge();
+        let key = paired(&b); // pairs as "tmnf"
+        let last = serde_json::from_slice::<Value>(&b.answer(&req("GET", "/v1/client/events", &key, "")).body).unwrap()["last"].as_u64().unwrap();
+        b.push_for(Some("tms"), "upload", "error", "Upload failed", "Sunrise map");
+        b.push_for(Some("tmnf"), "upload", "ok", "Replay uploaded to TMX", "A01");
+        b.push("mod", "info", "Mod update available", "x 1.2");
+        let v: Value = serde_json::from_slice(&b.answer(&req("GET", &format!("/v1/client/events?since={last}&wait=0"), &key, "")).body).unwrap();
+        let titles: Vec<&str> = v["events"].as_array().unwrap().iter().map(|e| e["title"].as_str().unwrap()).collect();
+        assert_eq!(titles, ["Replay uploaded to TMX", "Mod update available"]);
+        assert_eq!(v["last"].as_u64().unwrap(), last + 3); // the cursor passes the other game's event
+        // only another game's event: an empty answer, the cursor still moves on
+        b.push_for(Some("tms"), "upload", "error", "Upload failed", "again");
+        let v2: Value = serde_json::from_slice(&b.answer(&req("GET", &format!("/v1/client/events?since={}&wait=0", last + 3), &key, "")).body).unwrap();
+        assert!(v2["events"].as_array().unwrap().is_empty());
+        assert_eq!(v2["last"].as_u64().unwrap(), last + 4);
+        assert_eq!(bridge_game("tmuf"), Some("tmnf"));
+        assert_eq!(bridge_game("tm-sunrise"), Some("tms"));
+        assert_eq!(bridge_game("tmn-eswc"), Some("tmn"));
+        assert_eq!(bridge_game("tm-original"), Some("tmo"));
+        assert_eq!(bridge_game("tm2"), None);
     }
 
     #[test]

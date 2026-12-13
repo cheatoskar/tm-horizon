@@ -295,17 +295,31 @@ fn build(spec: &CommandSpec) -> Command {
     cmd
 }
 
+
+/// `fsx::start_ok` for the program and every `.exe` argument; the guards hold the checked files until the
+/// process started.
+fn start_guards(spec: &CommandSpec) -> io::Result<Vec<crate::fsx::StartGuard>> {
+    let prog = spec.program.to_string_lossy().into_owned();
+    let args: Vec<String> = spec.args.iter().map(|a| a.unquoted()).collect();
+    crate::fsx::start_ok_all(std::iter::once(prog.as_str()).chain(args.iter().map(String::as_str))).map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e))
+}
+
 /// Starts the program and returns at once (the game outlives the launcher).
 pub fn spawn(spec: &CommandSpec) -> io::Result<u32> {
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    let _g = start_guards(spec)?;
     let child = build(spec).creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP).spawn()?;
     Ok(child.id())
 }
 
 /// Starts the program and waits for it (game setups).
 pub fn run_and_wait(spec: &CommandSpec) -> io::Result<i32> {
-    let status = build(spec).status()?;
+    let child = {
+        let _g = start_guards(spec)?;
+        build(spec).spawn()?
+    };
+    let status = { let mut c = child; c.wait()? };
     Ok(status.code().unwrap_or(-1))
 }
 
@@ -421,9 +435,7 @@ pub fn run_setup_and_wait_args(exe: &Path, params: &str, cwd: Option<&Path>) -> 
     use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
     use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    if crate::fsx::blocked(exe) {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "refusing to start this file"));
-    }
+    let _g = crate::fsx::start_ok(exe).map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e))?;
     let file: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
     let dir: Option<Vec<u16>> = cwd.map(|d| d.as_os_str().encode_wide().chain(Some(0)).collect());
     let verb: Vec<u16> = OsStr::new("open").encode_wide().chain(Some(0)).collect();

@@ -142,7 +142,8 @@ with `/silent` and no other tweaks.
 
 - The StarForce folder rule also holds on Linux: any path with `Program Files (x86)/TrackMania
   Nations ESWC` (any case, any mount, e.g. `/mnt/c/...` in WSL, or inside a prefix) is never
-  opened, listed or started (`fsx::other_os_protected`, tested). `dinput8.dll` stays blocked.
+  opened, listed or started (`fsx::other_os_protected`, tested), unless its game exe and Nadeo
+  launcher match a copy without StarForce (same allowlist as on Windows). `dinput8.dll` stays blocked.
 - Under WSL, "Scan drives" leaves out `/mnt/<letter>` (the Windows drives).
 
 ## Tested

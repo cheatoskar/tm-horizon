@@ -55,7 +55,7 @@ export function buildGames(snap: Snapshot): GameView[] {
         const inst = g['tmn-eswc'].installs[0];
         return {
           ...t, installed: !!inst, install: inst, launchCommand: inst ? q(inst.exe!) : undefined,
-          unsupported: g['tmn-eswc'].unsupported[0],
+          unsupported: g['tmn-eswc'].unsupported.length ? g['tmn-eswc'].unsupported : undefined,
         };
       }
       case 'maniaplanet': {

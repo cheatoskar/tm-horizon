@@ -20,8 +20,10 @@
 //!    the copy the 100% TMX mod offers for the same run.
 //!
 //! TMNF and TMUF share the folder. A replay goes to tmnf.exchange or tmuf.exchange by its map's
-//! environment: not Stadium means TMUF; Stadium goes to TMNF when that switch is on, else TMUF.
-//! A Stadium map that exists only on tmuf.exchange is refused there with TMX's normal answer.
+//! environment: not Stadium means TMUF; Stadium goes to TMNF when that switch is on, else TMUF -
+//! unless the player switched TMNF off: then Stadium replays are not uploaded at all (most of them are TMNF
+//! runs, and "TMNF off" must not send them to TMUF-X instead). A Stadium map that exists only on
+//! tmuf.exchange is refused there with TMX's normal answer.
 
 use crate::gbx::replay_head;
 use std::collections::BTreeSet;
@@ -43,13 +45,13 @@ pub fn is_autosave(path: &Path) -> bool {
     path.parent().and_then(|p| p.file_name()).is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("autosaves"))
 }
 
-/// Exchange game for a replay: see the module notes.
-pub fn pick_game(env: Option<&str>, tmnf_on: bool, tmuf_on: bool) -> Option<&'static str> {
+/// Exchange game for a replay: see the module notes. `tmnf_off`: the TMNF switch was turned off (not just never on).
+pub fn pick_game(env: Option<&str>, tmnf_on: bool, tmuf_on: bool, tmnf_off: bool) -> Option<&'static str> {
     let stadium = env.is_none_or(|e| e.eq_ignore_ascii_case("stadium"));
     match (tmnf_on, tmuf_on) {
         (true, true) => Some(if stadium { "tmnf" } else { "tmuf" }),
         (true, false) => stadium.then_some("tmnf"),
-        (false, true) => Some("tmuf"),
+        (false, true) => (!(stadium && tmnf_off)).then_some("tmuf"),
         (false, false) => None,
     }
 }
@@ -79,7 +81,7 @@ pub enum Decision {
 }
 
 /// Applies the rule to the first bytes of a replay. `mine` = logins known so far.
-pub fn decide(autosave: bool, bytes: &[u8], mine: &BTreeSet<String>, tmnf_on: bool, tmuf_on: bool) -> Decision {
+pub fn decide(autosave: bool, bytes: &[u8], mine: &BTreeSet<String>, tmnf_on: bool, tmuf_on: bool, tmnf_off: bool) -> Decision {
     let Some(head) = replay_head(bytes) else { return Decision::Skip("The replay header could not be read".into()) };
     let login = head.login.clone().filter(|l| !l.is_empty());
     if !autosave {
@@ -89,8 +91,9 @@ pub fn decide(autosave: bool, bytes: &[u8], mine: &BTreeSet<String>, tmnf_on: bo
             None => return Decision::Skip("Not uploaded: the replay has no driver login, so it can't be told to be yours".into()),
         }
     }
-    match pick_game(head.environment.as_deref(), tmnf_on, tmuf_on) {
+    match pick_game(head.environment.as_deref(), tmnf_on, tmuf_on, tmnf_off) {
         Some(game) => Decision::Take { game, login: if autosave { login } else { None } },
+        None if tmnf_off && tmuf_on => Decision::Skip("TMNF upload is off (Stadium replays)".into()),
         None => Decision::Skip("This map's environment has no exchange with the switches that are on".into()),
     }
 }
@@ -116,11 +119,15 @@ pub(crate) mod tests {
 
     #[test]
     fn game_by_environment() {
-        assert_eq!(pick_game(Some("Stadium"), true, true), Some("tmnf"));
-        assert_eq!(pick_game(Some("Snow"), true, true), Some("tmuf"));
-        assert_eq!(pick_game(Some("Snow"), true, false), None, "TMNF has no Snow");
-        assert_eq!(pick_game(Some("Stadium"), false, true), Some("tmuf"));
-        assert_eq!(pick_game(Some("Stadium"), false, false), None);
+        assert_eq!(pick_game(Some("Stadium"), true, true, false), Some("tmnf"));
+        assert_eq!(pick_game(Some("Snow"), true, true, false), Some("tmuf"));
+        assert_eq!(pick_game(Some("Snow"), true, false, false), None, "TMNF has no Snow");
+        assert_eq!(pick_game(Some("Stadium"), false, true, false), Some("tmuf"), "TMUF only (TMNF never on): Stadium too");
+        assert_eq!(pick_game(Some("Stadium"), false, false, false), None);
+        // TMNF switched off: its Stadium replays do not go to TMUF-X instead; other environments still do.
+        assert_eq!(pick_game(Some("Stadium"), false, true, true), None);
+        assert_eq!(pick_game(None, false, true, true), None);
+        assert_eq!(pick_game(Some("Island"), false, true, true), Some("tmuf"));
     }
 
     #[test]
@@ -130,15 +137,15 @@ pub(crate) mod tests {
         let other = replay_sample("someoneelse", "Someone");
         let guest = replay_sample("", "Guest");
         // Autosaves: always taken, the login is remembered.
-        assert_eq!(decide(true, &other, &BTreeSet::new(), true, false), Decision::Take { game: "tmnf", login: Some("someoneelse".into()) });
-        assert_eq!(decide(true, &guest, &BTreeSet::new(), true, false), Decision::Take { game: "tmnf", login: None });
+        assert_eq!(decide(true, &other, &BTreeSet::new(), true, false, false), Decision::Take { game: "tmnf", login: Some("someoneelse".into()) });
+        assert_eq!(decide(true, &guest, &BTreeSet::new(), true, false, false), Decision::Take { game: "tmnf", login: None });
         // Replays folder: only known logins.
-        assert_eq!(decide(false, &mine_file, &mine, true, false), Decision::Take { game: "tmnf", login: None });
-        assert!(matches!(decide(false, &other, &mine, true, false), Decision::Skip(m) if m.contains("someoneelse")));
-        assert!(matches!(decide(false, &guest, &mine, true, false), Decision::Skip(_)));
-        assert!(matches!(decide(false, &mine_file, &BTreeSet::new(), true, false), Decision::Skip(_)));
+        assert_eq!(decide(false, &mine_file, &mine, true, false, false), Decision::Take { game: "tmnf", login: None });
+        assert!(matches!(decide(false, &other, &mine, true, false, false), Decision::Skip(m) if m.contains("someoneelse")));
+        assert!(matches!(decide(false, &guest, &mine, true, false, false), Decision::Skip(_)));
+        assert!(matches!(decide(false, &mine_file, &BTreeSet::new(), true, false, false), Decision::Skip(_)));
         // No header, no upload.
-        assert!(matches!(decide(true, b"garbage", &mine, true, false), Decision::Skip(m) if m.contains("header")));
+        assert!(matches!(decide(true, b"garbage", &mine, true, false, false), Decision::Skip(m) if m.contains("header")));
     }
 
     #[test]

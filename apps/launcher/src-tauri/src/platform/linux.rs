@@ -338,7 +338,16 @@ pub fn linux_spec(spec: &CommandSpec) -> io::Result<CommandSpec> {
     Ok(out)
 }
 
+/// `fsx::start_ok` for the program and every `.exe` argument; the guards hold the checked files until the
+/// process started.
+fn start_guards(spec: &CommandSpec) -> io::Result<Vec<crate::fsx::StartGuard>> {
+    let prog = spec.program.to_string_lossy().into_owned();
+    let args: Vec<String> = spec.args.iter().map(|a| a.unquoted()).collect();
+    crate::fsx::start_ok_all(std::iter::once(prog.as_str()).chain(args.iter().map(String::as_str))).map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e))
+}
+
 pub fn spawn(spec: &CommandSpec) -> io::Result<u32> {
+    let _g = start_guards(spec)?;
     let spec = linux_spec(spec)?;
     let mut child = build(&spec).spawn()?;
     let id = child.id();
@@ -350,6 +359,7 @@ pub fn spawn(spec: &CommandSpec) -> io::Result<u32> {
 }
 
 pub fn run_and_wait(spec: &CommandSpec) -> io::Result<i32> {
+    start_guards(spec)?;
     let spec = linux_spec(spec)?;
     Ok(build(&spec).status()?.code().unwrap_or(-1))
 }
@@ -357,9 +367,7 @@ pub fn run_and_wait(spec: &CommandSpec) -> io::Result<i32> {
 /// Windows setups with parameters run through the same runner; the parameters are split on spaces
 /// outside quotes.
 pub fn run_setup_and_wait_args(exe: &Path, params: &str, cwd: Option<&Path>) -> io::Result<i32> {
-    if crate::fsx::blocked(exe) {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "refusing to start this file"));
-    }
+    crate::fsx::start_ok(exe).map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e))?;
     let mut args = Vec::new();
     let (mut cur, mut q) = (String::new(), false);
     for ch in params.chars() {
@@ -380,9 +388,7 @@ pub fn run_setup_and_wait_args(exe: &Path, params: &str, cwd: Option<&Path>) -> 
 }
 
 pub fn run_setup_and_wait(exe: &Path, cwd: Option<&Path>) -> io::Result<i32> {
-    if crate::fsx::blocked(exe) {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "refusing to start this file"));
-    }
+    crate::fsx::start_ok(exe).map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e))?;
     run_and_wait(&CommandSpec { program: exe.to_path_buf(), args: vec![], cwd: cwd.map(Path::to_path_buf), env: vec![] })
 }
 

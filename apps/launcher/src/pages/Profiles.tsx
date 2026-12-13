@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Bot, Copy, Download, HardDrive, Pencil, Plus, Share2, Star, Trash2 } from 'lucide-react';
 import { InstancePanel, NewProfileDialog, instanceGames } from '../ui/Instances';
-import { profileFits, tmlName, useHubState } from '../state';
+import { profileFits, tasOnly, tmlName, useHubState } from '../state';
+import { existsName, findProfileName, freeProfileName, profilesShown } from '../data/profileMode';
 import { backend, isNative, type Pack } from '../data/backend';
 import { TAS_TEMPLATE } from './TasCorner';
 import { tp, useT } from '../i18n';
@@ -23,10 +24,10 @@ const packGroup = (game: string) => (game === 'tmnf' || game === 'tmuf' ? 'forev
 export function Profiles({ initial }: { initial?: string }) {
   const hub = useHubState();
   const t = useT();
-  // Forever: TAS mode lists only profiles with TMInterface, play mode never those.
+  // Forever: TAS mode lists only profiles with TMInterface; play mode lists them too, marked "TAS only".
   const tas = hub.mode === 'tas';
   const groups = GROUPS;
-  const fits = (p: Profile) => profileFits(p, hub.mode);
+  const shown = (p: Profile) => profilesShown([p], hub.mode).length > 0;
   const [group, setGroup] = useState(groups.some((g) => g.key === initial) ? initial! : 'forever');
   const grp = groups.find((g) => g.key === group) ?? groups[0];
   // Packs imported for games without TMLoader live in TM Horizon's own data folder.
@@ -35,24 +36,35 @@ export function Profiles({ initial }: { initial?: string }) {
   useEffect(loadPacks, [hub.dialog]); // eslint-disable-line react-hooks/exhaustive-deps
   const packProfiles: Profile[] = packs.filter((p) => packGroup(p.game) === group && group !== 'forever')
     .map((p) => ({ id: 'pack:' + p.name, game: group, name: p.name, mods: p.mods.map((m) => ({ id: m.id, version: m.version ?? null })), real: false }));
-  const list = [...hub.profiles.filter((p) => p.game === group && fits(p)), ...packProfiles];
+  const list = [...hub.profiles.filter((p) => p.game === group && shown(p)), ...packProfiles];
   const createTas = async () => {
     const r = await backend.profileCreate!(TAS_TEMPLATE.name, TAS_TEMPLATE.mods);
     hub.toast(r);
-    if (r.ok && r.command) { setSelId('tml:' + r.command); hub.selectProfile('forever', 'tml:' + r.command); }
+    if (r.ok && r.command) { setSelId('tml:' + r.command); hub.selectProfile('forever', 'tml:' + r.command); return; }
+    if (existsName(r.message)) existing(existsName(r.message)!);
   };
   const [selId, setSelId] = useState<string | null>(null);
-  const sel = list.find((p) => p.id === selId) ?? hub.profileFor(grp.game) ?? list[0] ?? null;
+  const sel = list.find((p) => p.id === selId) ?? hub.profileFor(grp.game) ?? list.find((p) => profileFits(p, hub.mode)) ?? list[0] ?? null;
   const defName = hub.snapshot.tmloader.defaultProfiles?.TmForever;
   const selInst = sel?.instance ? hub.instances.find((i) => i.id === sel.instance) ?? null : null;
-  const pick = (id: string | null) => { setSelId(id); if (id) hub.selectProfile(group, id); };
-
-  const freeName = (baseName: string) => {
-    let n = 1;
-    let name = baseName;
-    while (list.some((p) => p.name === name)) name = `${baseName} ${++n}`;
-    return name;
+  // A TAS-only profile is shown in play mode but never becomes the play profile.
+  const pick = (id: string | null) => {
+    setSelId(id);
+    const p = id ? list.find((x) => x.id === id) : null;
+    if (id && !(p && tasOnly(p, hub.mode))) hub.selectProfile(group, id);
   };
+  // The name is taken: say so and offer the profile that has it (never a silent "Name (2)").
+  const existing = (name: string) => {
+    const p = hub.profiles.find((x) => x.game === group && x.name.toLowerCase() === name.toLowerCase());
+    const tas = !!p && tasOnly(p, hub.mode);
+    hub.setConfirm({
+      title: t('profiles.existsTitle'), text: t('profiles.existsText', { name }),
+      ok: tas ? t('profiles.openTas') : t('profiles.selectIt'), cancel: t('common.cancel'),
+      onOk: () => { if (!p) return; if (tas) hub.openInTas('forever', p.id); else pick(p.id); },
+    });
+  };
+
+  const freeName = (baseName: string) => freeProfileName(hub.profiles.filter((p) => p.game === group).map((p) => p.name).concat(list.map((p) => p.name)), baseName);
   const [newOpen, setNewOpen] = useState(false);
   // In the app a Forever profile is a real TMLoader profile; the other games have one fixed profile
   // and get new ones only as separate installations (NewProfileDialog). The browser preview keeps
@@ -63,11 +75,16 @@ export function Profiles({ initial }: { initial?: string }) {
     if (realProfiles) {
       const r = await backend.profileCreate!(name, base ? base.mods.map((m) => m.id) : [],
         base ? { versions: base.mods.map((m) => m.version), programVersion: base.programVersion, args: base.args } : undefined);
-      if (!r.ok || !r.command) { hub.toast({ ok: false, message: r.message }); return; }
+      if (!r.ok || !r.command) {
+        const taken = existsName(r.message);
+        if (taken) existing(taken); else hub.toast({ ok: false, message: r.message });
+        return;
+      }
       pick('tml:' + r.command);
       hub.toast({ ok: true, message: t('inst.created', { name: r.command }) });
       return;
     }
+    if (findProfileName(list.map((x) => x.name), name)) { existing(name); return; }
     const p: Profile = { id: 'new:' + Date.now(), game: group, name, mods: base ? [...base.mods] : [], real: false, args: base?.args };
     hub.setProfiles([...hub.profiles, p]);
     setSelId(p.id);
@@ -108,7 +125,7 @@ export function Profiles({ initial }: { initial?: string }) {
       </div>
       <div className="pf-tabs" role="tablist">
         {groups.map((g) => {
-          const n = hub.profiles.filter((p) => p.game === g.key && fits(p)).length;
+          const n = hub.profiles.filter((p) => p.game === g.key && shown(p)).length;
           return (
             <button key={g.key} role="tab" aria-selected={g.key === group} className={'pf-tab' + (g.key === group ? ' on' : '')} title={g.sub || t('common.noMods')} onClick={() => { setGroup(g.key); setSelId(null); }}>
               {g.label}<span className="pf-tab-n">{n}</span>
@@ -124,10 +141,11 @@ export function Profiles({ initial }: { initial?: string }) {
             {!(tas && group === 'forever') && canNew && <button className="btn ghost sm" onClick={() => setNewOpen(true)} title={t('profiles.newTip')}><Plus size={15} /> {t('profiles.new')}</button>}
           </>} />
           {list.map((p) => (
-            <button key={p.id} className={'prow' + (p.id === sel?.id ? ' on' : '')} onClick={() => { setSelId(p.id); hub.selectProfile(group, p.id); }}>
+            <button key={p.id} className={'prow' + (p.id === sel?.id ? ' on' : '') + (tasOnly(p, hub.mode) ? ' tas-only' : '')} title={tasOnly(p, hub.mode) ? t('profiles.tasOnlyTip') : undefined} onClick={() => pick(p.id)}>
               <span className="grow">
                 <b>{p.name}</b>
                 {group === 'forever' && p.name === defName && <span className="pill tiny"><Star size={10} /> {t('profiles.default')}</span>}
+                {tasOnly(p, hub.mode) && <span className="pill tiny muted">{t('profiles.tasOnly')}</span>}
                 {p.instance && <span className="pill tiny" title={t('inst.separateTip')}><HardDrive size={10} /> {t('inst.badge')}</span>}
                 {!p.real && <span className="pill tiny muted">{p.id.startsWith('new:') ? t('profiles.unsaved') : p.id.startsWith('pack:') ? t('profiles.fromPack') : t('profiles.unsaved')}</span>}
               </span>
@@ -192,7 +210,9 @@ export function Profiles({ initial }: { initial?: string }) {
             )}
             {group === 'tmn-eswc' && !selInst && <p className="dim">{t('profiles.eswcNone')}</p>}
             <div className="pd-play">
-              <PlayButton game={hub.game(selInst?.game ?? grp.game) ?? hub.game(grp.game)} />
+              {tasOnly(sel, hub.mode)
+                ? <button className="btn primary" onClick={() => hub.openInTas('forever', sel.id)} title={t('profiles.tasOnlyTip')}><Bot size={16} /> {t('profiles.openTas')}</button>
+                : <PlayButton game={hub.game(selInst?.game ?? grp.game) ?? hub.game(grp.game)} />}
             </div>
           </div>
         )}

@@ -578,6 +578,7 @@ pub async fn gpusync_open_launcher(app: tauri::AppHandle, game_id: String) -> Re
         if crate::fsx::blocked(&p) || !crate::fsx::is_file(&p) {
             return Err("The game has no launcher".into());
         }
+        let _g = crate::fsx::start_ok(&p)?;
         crate::platform::spawn(&crate::launch::wrap(&crate::commands::runner(), &p, &[], p.parent())).map(|_| ()).map_err(|e| e.to_string())
     })
     .await

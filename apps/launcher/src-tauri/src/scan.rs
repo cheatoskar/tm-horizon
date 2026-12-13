@@ -349,11 +349,20 @@ pub fn epic_launch_url(namespace: &str, item: &str, app: &str) -> String {
 
 struct Collector {
     by_game: BTreeMap<&'static str, Vec<InstallInfo>>,
+    /// Copies whose game exe has StarForce sections: never an install (not started, no mods).
+    starforce: Vec<(&'static str, InstallInfo)>,
 }
 
 impl Collector {
     fn add(&mut self, game: &'static str, source: &str, dir: &Path, exe: Option<PathBuf>, launch: Option<String>, steam: Option<u32>) {
         if fsx::blocked(dir) {
+            return;
+        }
+        if exe.as_deref().is_some_and(fsx::starforce_exe) {
+            if !self.starforce.iter().any(|(g, i)| *g == game && fsx::norm(Path::new(&i.path)) == fsx::norm(dir)) {
+                let info = InstallInfo { source: "StarForce".into(), path: dir.to_string_lossy().into(), note: Some("Unsupported version".into()), ..Default::default() };
+                self.starforce.push((game, info));
+            }
             return;
         }
         let list = self.by_game.entry(game).or_default();
@@ -413,7 +422,7 @@ pub fn scan(input: &ScanInput) -> Snapshot {
     let only = cfg!(debug_assertions) && std::env::var_os("TMHUB_SCAN_ONLY_FOLDERS").is_some_and(|v| !v.is_empty());
     let pfs = if only { vec![] } else { platform::program_files() };
     let pf86 = platform::program_files_x86();
-    let mut c = Collector { by_game: BTreeMap::new() };
+    let mut c = Collector { by_game: BTreeMap::new(), starforce: Vec::new() };
 
     // 1. Usual install folders.
     for pf in &pfs {
@@ -429,6 +438,12 @@ pub fn scan(input: &ScanInput) -> Snapshot {
         }
         for f in ["TmSunrise", "TrackMania Sunrise", "TrackMania Sunrise Extreme", "TmSunriseExtreme"] {
             c.add_dir("Installer", &pf.join(f), Some(&["tm-sunrise"]));
+        }
+        // Nadeo's ESWC folder, only under Program Files (x86) (also a Wine prefix's): fsx gives nothing unless
+        // it holds a known copy without StarForce. Not under 64-bit Program Files; a copy found elsewhere
+        // still goes through the StarForce exe check.
+        if pf.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("Program Files (x86)")) {
+            c.add_dir("Installer", &pf.join("TrackMania Nations ESWC"), Some(&["tmn-eswc"]));
         }
     }
     // Games folders (home, Documents, drive roots), two levels deep with the drive scan's rules (exe + game
@@ -549,7 +564,9 @@ pub fn scan(input: &ScanInput) -> Snapshot {
         }
     }
 
-    let unsupported = if !only && fsx::eswc_protected_exists() {
+    // The StarForce folder: a known copy without StarForce is a normal install (found above through
+    // fsx); anything else is listed as unsupported and never opened.
+    let mut unsupported = if !only && fsx::eswc_protected_exists() && !fsx::eswc_protected_cleared() {
         vec![InstallInfo {
             source: "Original (StarForce)".into(),
             path: pf86.join("TrackMania Nations ESWC").to_string_lossy().into(),
@@ -559,6 +576,8 @@ pub fn scan(input: &ScanInput) -> Snapshot {
     } else {
         vec![]
     };
+    // ESWC copies elsewhere whose exe has StarForce sections: listed the same way.
+    unsupported.extend(c.starforce.iter().filter(|(g, _)| *g == "tmn-eswc").map(|(_, i)| i.clone()));
 
     let games = Games {
         tmnf: Installs { installs: c.take("tmnf") },
@@ -899,6 +918,25 @@ mod tests {
         );
     }
 
+    #[test]
+    fn starforce_copy_elsewhere_is_unsupported_not_an_install() {
+        let t = tempfile::tempdir().unwrap();
+        let (sf, ok) = (t.path().join("TMN ESWC retail"), t.path().join("TMN-ESWC-inoffiziell"));
+        for (d, secs) in [(&sf, &fsx::SF_SECTIONS[..]), (&ok, &fsx::PATCHED_SECTIONS[..])] {
+            std::fs::create_dir_all(d.join("GameData")).unwrap();
+            std::fs::write(d.join("TmNationsESWC.exe"), fsx::test_pe(secs)).unwrap();
+        }
+        let mut c = Collector { by_game: BTreeMap::new(), starforce: Vec::new() };
+        c.add_dir("Games folder", &sf, None);
+        c.add_dir("Added folder", &sf, None);
+        c.add_dir("Games folder", &ok, None);
+        let installs = c.take("tmn-eswc");
+        assert_eq!(installs.len(), 1);
+        assert_eq!(installs[0].path, ok.to_string_lossy());
+        assert_eq!(c.starforce.len(), 1, "listed once");
+        assert_eq!(c.starforce[0].1.path, sf.to_string_lossy());
+    }
+
     /// Real scan of this PC (read only). Prints a summary; checks the ESWC rules.
     #[test]
     fn scan_this_pc() {
@@ -908,6 +946,10 @@ mod tests {
         for i in &s.games.eswc.installs {
             assert!(!fsx::blocked(Path::new(&i.path)));
         }
+        // The StarForce folder: listed as unsupported exactly when it holds no known copy without StarForce.
+        let cleared = fsx::eswc_protected_cleared();
+        assert_eq!(!s.games.eswc.unsupported.is_empty(), fsx::eswc_protected_exists() && !cleared);
+        eprintln!("eswc folder: exists {} cleared {cleared} unsupported {}", fsx::eswc_protected_exists(), s.games.eswc.unsupported.len());
         eprintln!(
             "tmnf {} tmuf {} eswc {} mp {} packs {:?} tm2020 {:?} profiles {}",
             s.games.tmnf.installs.len(),

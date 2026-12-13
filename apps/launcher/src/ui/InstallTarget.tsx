@@ -5,6 +5,7 @@ import { Download, Loader2, Plus } from 'lucide-react';
 import { backend, isNative } from '../data/backend';
 import type { ModView } from '../data/model';
 import { tmlName, useHubState } from '../state';
+import { existsName } from '../data/profileMode';
 import { useT } from '../i18n';
 import { Modal } from './Modal';
 import { TmloaderSetupCard } from './TmloaderSetup';
@@ -32,7 +33,8 @@ export function InstallTargetDialog({ modId, onClose }: { modId: string; onClose
     const name = newName.trim();
     if (name) {
       const r = await backend.profileCreate!(name, []);
-      if (!r.ok) { hub.toast(r); setBusy(false); return; }
+      const taken = existsName(r.message);
+      if (!r.ok) { hub.toast(taken ? { ok: false, message: t('profiles.existsText', { name: taken }) } : r); setBusy(false); return; }
       targets.push(name);
     }
     if (!installed) {

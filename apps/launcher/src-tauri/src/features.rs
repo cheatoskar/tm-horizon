@@ -279,7 +279,8 @@ pub async fn profile_create(app: AppHandle, name: String, mods: Vec<String>, ver
         let versions = versions.unwrap_or_default();
         let list: Vec<(String, Option<String>)> = mods.into_iter().enumerate().map(|(i, m)| (m, versions.get(i).cloned().flatten())).collect();
         let _history = crate::history::Recorder::start(&st.data_dir, crate::history::Op::for_game("tmnf", "profile", &name), crate::history::tml_profiles(&root));
-        let used = tmloader::create_profile(&root, &name, program_version.as_deref(), args.as_deref(), &list)?;
+        // A taken name (any case) is refused with "exists: <name>": the UI tells the user, never "Name (2)".
+        let used = tmloader::create_profile_exact(&root, &name, program_version.as_deref(), args.as_deref(), &list)?;
         do_scan(st);
         Ok(ok(format!("Profile \"{used}\" created"), Some(used)))
     })
@@ -347,8 +348,8 @@ fn tick_now(app: &AppHandle) -> tas::ForeverTas {
 pub async fn tick_start(app: AppHandle) -> ActionResult {
     crate::bg::run(move || -> ActionResult {
         let Some(exe) = tick_now(&app).exe.map(PathBuf::from) else { return fail("TICK is not installed") };
-        if fsx::blocked(&exe) {
-            return fail("Refusing to start this file");
+        if let Err(e) = fsx::start_ok(&exe) {
+            return fail(e);
         }
         let spec = launch::wrap(&crate::commands::runner(), &exe, &[], exe.parent());
         match platform::spawn(&spec) {
@@ -397,8 +398,8 @@ pub async fn forevertas_start() -> ActionResult {
     crate::bg::run(move || -> ActionResult {
         let ft = tas::forevertas(&platform::uninstall_entries());
         let Some(exe) = ft.exe.map(PathBuf::from) else { return fail("ForeverTAS is not installed") };
-        if fsx::blocked(&exe) {
-            return fail("Refusing to start this file");
+        if let Err(e) = fsx::start_ok(&exe) {
+            return fail(e);
         }
         let spec = launch::wrap(&crate::commands::runner(), &exe, &[], exe.parent());
         match platform::spawn(&spec) {

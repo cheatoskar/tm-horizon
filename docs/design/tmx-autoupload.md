@@ -29,10 +29,13 @@ replay folder / Horizon Host log       ─┼─> queue ─> hidden webview on h
      2. Replays in the top level of `Replays\` (saved by hand, ghosts saved from a leaderboard, files copied
         in from others) count only when their driver login is one of "my logins"; otherwise they are skipped
         with "Not your replay (driver ...)" in the history. No header or no login: skipped.
-     3. Only files written after the switch was turned on, at least 2 s old.
+     3. Only files written after the switch was turned on and after the folder watermark (below), at least 2 s old.
      4. Exchange: environment other than Stadium goes to tmuf.exchange; Stadium goes to tmnf.exchange when that
         switch is on, else tmuf.exchange (TMNF and TMUF share the folder). A Stadium map that exists only on
-        tmuf.exchange is refused with TMX's normal answer.
+        tmuf.exchange is refused with TMX's normal answer. When the player switched TMNF *off* (not just never
+        on), Stadium replays are not uploaded at all, and a TMUF replay refused with "Could not find a track" gets
+        no second try on tmnf.exchange: "TMNF off" must not send TMNF runs to TMX another way. A TMUF-only player
+        (TMNF never switched on) keeps both.
      5. Duplicates: a replay offered by the mod and found in the folder uploads once. The queue and the
         handled list compare the SHA-256 and also the run (map uid + time from the header), so a re-written
         copy of the same run counts as the same.
@@ -67,6 +70,44 @@ replay folder / Horizon Host log       ─┼─> queue ─> hidden webview on h
 4. **Signed out**: TMX answers `/replayupload` with **401** but the page still carries an antiforgery token,
    so "no token" alone is not the sign-in test; 401/403 is.
 
+## What counts as new, also after a crash or a power loss
+
+There is no save at exit: a reboot or an empty battery would skip it. Everything is written when it changes:
+
+- `tmx-upload.json` on every change (switch, history, handled list, folder watermark): the previous file is renamed to
+  `tmx-upload.json.bak`, the new one is written to a temporary file, flushed to disk and renamed into place. At start the
+  file is read; when it is damaged or missing, the `.bak` (one save behind) is used. When both are damaged, every switch
+  starts **off** with a line in the history ("The upload settings could not be read ..."), the broken file is kept as
+  `tmx-upload.json.damaged`, saved jobs are dropped. Turning a game on again counts only replays from then on. A damaged
+  file never turns into "every replay is new".
+- **Folder watermark** `games.<game>.scanned`: after each pass over a game's replay folders (and the host log), every file
+  written up to 2 s before the pass has been handled (queued, uploaded or skipped). Only files written after
+  `max(switch-on time, watermark)` are looked at, also after a restart. Until 0.5.6 the only memory of "looked at" was in
+  RAM, so every start re-read every replay since the switch-on (TMX lookups for own-map runs, "Not your replay" lines again)
+  and anything not in the handled list (skipped, unreadable, dropped from the queue, the job of an upload that was cut
+  off) went out again. A file that cannot be read yet holds the watermark below its time until its two-minute retry ends.
+  Replays written while TM Horizon was not running are new: they go up at the next start.
+- **Handled list** (`done`, SHA-256 and "run:<uid>:<time>"): checked when a replay is queued and again right before it is
+  uploaded, so a saved job whose upload went through just before a crash (history written, queue file not) is dropped.
+- Replay copies in `cache\` are flushed to disk before `queue.json` names them.
+
+## Off means off
+
+One switch per game (Settings > TMX upload; the setup wizard only turns games on). Switching a game off:
+
+- drops its waiting jobs at once (a "skipped: Auto-upload turned off" line each). Dropped, not held: a held job would go up
+  at the next switch-on, maybe days later; only an upload already on its way finishes. A job of the mod's bridge is
+  answered "off in TM Horizon" when the mod offers it again, so its queue moves on.
+- Automatic sources (folder, host log, the mod's bridge) queue nothing for it; the check runs again under the lock, so a
+  switch-off during a scan or a TMX lookup wins. The upload step checks the switch once more before anything goes out, and
+  saved jobs of a game that is off at the next start are dropped. "Upload replay..." by hand is one explicit upload and
+  works without the switch.
+- The in-game TMX Upload module (Horizon Client 0.4.3) reads the switch from the handover endpoint below and shows
+  "Uploader: off in TM Horizon"; it queues nothing then and offers TM Horizon nothing. Switching that module off does not
+  switch TM Horizon's upload off (TM Horizon finds the replays in the folder by itself); the module's page says so.
+- The 100% TMX mod keeps its own switch and queue (its "Uploading your replay through the browser..." note comes from the
+  mod); TM Horizon answers its jobs for a game that is off with "Auto-upload to <site> is off in TM Horizon".
+
 ## Queue survives a restart
 
 `<local app data>\tmx-upload\queue.json` (job metadata: game, map, time, state, attempts, next try, the mod's
@@ -79,7 +120,7 @@ not taken a second time when the mod re-offers it, and the mod hears the result 
 
 ## Handover with the browser extension (TMX Universal Track Downloader)
 
-While at least one switch is on, TM Horizon serves `GET /v1/uploader` on the first free port of
+TM Horizon serves `GET /v1/uploader` on the first free port of
 127.0.0.1:27321–27325:
 
 ```json
@@ -89,7 +130,9 @@ While at least one switch is on, TM Horizon serves `GET /v1/uploader` on the fir
 ```
 
 Loopback only, `Host` must be 127.0.0.1/localhost (a DNS-rebound page carries its own domain), no CORS
-header. With every switch off the port is closed. The extension's bridge probes these ports before it
+header. From 0.5.7 the port stays open while TM Horizon runs, with every switch off it answers `"uploading": false`,
+`"sites": []` and no `last` (the in-game TMX Upload module reads its game's switch from `sites`). The extension treats
+`uploading: false` like no answer. Screenshot/test builds with `TMHUB_NO_BRIDGE=1` open no port. The extension's bridge probes these ports before it
 talks to the mod: when TM Horizon answers `uploading:true` it does not pull jobs from the mod, and its
 /replayupload card says "Connected via TM Horizon". Without TM Horizon it works standalone as before. So
 exactly one of them pulls jobs and nothing is uploaded twice.
@@ -115,6 +158,10 @@ document a marker.
 ## Tests
 
 `cargo test tmx` (tmxupload, tmxfolder, tmxqueue): queue (gap, one at a time, backoff, sign-in wait, dedupe), answer classification,
-replay header, folder scan and host-log parsing, the handover endpoint (rebinding refused, closes when off),
+replay header, folder scan and host-log parsing, the handover endpoint (rebinding refused, open with every switch off),
 a fake mod bridge (pairing with Allow, 401 re-pair, jobs, results) and a fake exchange (401 signed out,
-503 then success, "not faster" refusal). No test talks to a real exchange.
+503 then success, "not faster" refusal). Crash and switch-off tests (0.5.7): a restart after a kill uploads and notes
+nothing again (watermark and handled list each enough alone), a crash between history and queue file, a half-written and
+a zeroed config with and without a good `.bak`, every switch-off path (waiting jobs, mod job, folder/host/mod sources, a
+job that slipped in, saved jobs at start, TMNF off with TMUF on), the handover with every switch off. No test talks to a
+real exchange.

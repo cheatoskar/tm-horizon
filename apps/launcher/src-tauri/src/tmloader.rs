@@ -415,8 +415,30 @@ pub fn set_profile_mod_version(root: &Path, profile: &str, mod_id: &str, version
     Ok(true)
 }
 
-/// Writes a new TMLoader profile (same layout TMLoader writes). A taken name gets " (2)", " (3)"...
-/// Returns the name used.
+/// The profile file that already uses `name`, compared without case (TMLoader's folder is
+/// case-insensitive on Windows: "Default" and `default.yaml` are the same profile). Returns the
+/// existing profile's own spelling.
+pub fn existing_profile(root: &Path, name: &str) -> Option<String> {
+    let want = name.trim().to_lowercase();
+    fsx::list(&profiles_dir(root))
+        .into_iter()
+        .filter(|e| e.is_file && e.name.to_lowercase().ends_with(".yaml"))
+        .map(|e| e.name[..e.name.len() - 5].to_string())
+        .find(|n| n.to_lowercase() == want)
+}
+
+/// Like `create_profile`, but a taken name (any case) is refused with `exists: <existing name>`
+/// instead of becoming "Name (2)". The UI offers the existing profile.
+pub fn create_profile_exact(root: &Path, name: &str, program_version: Option<&str>, args: Option<&str>, mods: &[(String, Option<String>)]) -> Result<String, String> {
+    valid_name(name)?;
+    if let Some(have) = existing_profile(root, name) {
+        return Err(format!("exists: {have}"));
+    }
+    create_profile(root, name, program_version, args, mods)
+}
+
+/// Writes a new TMLoader profile (same layout TMLoader writes). A taken name (any case) gets
+/// " (2)", " (3)"... Returns the name used.
 pub fn create_profile(root: &Path, name: &str, program_version: Option<&str>, args: Option<&str>, mods: &[(String, Option<String>)]) -> Result<String, String> {
     valid_name(name)?;
     let _guard = write_lock();
@@ -426,7 +448,7 @@ pub fn create_profile(root: &Path, name: &str, program_version: Option<&str>, ar
     }
     let mut used = name.to_string();
     let mut n = 2;
-    while fsx::exists(&dir.join(format!("{used}.yaml"))) {
+    while existing_profile(root, &used).is_some() {
         used = format!("{name} ({n})");
         n += 1;
     }
@@ -753,6 +775,7 @@ pub mod tests {
         let text = std::fs::read_to_string(profiles_dir(t.path()).join("TAS.yaml")).unwrap();
         assert_eq!(text, "program:\n  id: TmForever\nmods:\n  - id: TMInterface\n  - id: CoreMod\n");
         assert_eq!(create_profile(t.path(), "TAS", Some("2.12.0-compat"), None, &[]).unwrap(), "TAS (2)");
+        assert_eq!(create_profile(t.path(), "tas", None, None, &[]).unwrap(), "tas (3)", "numbering ignores case");
         let t2 = std::fs::read_to_string(profiles_dir(t.path()).join("TAS (2).yaml")).unwrap();
         assert!(t2.contains("version: 2.12.0-compat") && t2.contains("mods: []"));
         assert!(create_profile(t.path(), "../x", None, None, &[]).is_err());
@@ -767,6 +790,23 @@ pub mod tests {
         assert!(set_profile_mod_version(t.path(), "default", "Competition Patch", None, &b).unwrap());
         let d = std::fs::read_to_string(profiles_dir(t.path()).join("default.yaml")).unwrap();
         assert!(d.contains("  - id: Competition Patch\n") && !d.contains("1.5.3") && !d.contains("2.0.1"));
+    }
+
+    #[test]
+    fn a_taken_name_is_refused_in_any_case() {
+        let t = tempfile::tempdir().unwrap();
+        fake_root(t.path());
+        // fake_root has default.yaml: "Default" is that profile, not a new one.
+        assert_eq!(existing_profile(t.path(), "Default").as_deref(), Some("default"));
+        assert_eq!(existing_profile(t.path(), " DEFAULT ").as_deref(), Some("default"));
+        assert_eq!(existing_profile(t.path(), "Other"), None);
+        assert_eq!(create_profile_exact(t.path(), "Default", None, None, &[]).unwrap_err(), "exists: default");
+        assert!(!profiles_dir(t.path()).join("Default (2).yaml").exists(), "nothing written");
+        assert_eq!(create_profile_exact(t.path(), "Race", None, None, &[]).unwrap(), "Race");
+        assert_eq!(create_profile_exact(t.path(), "race", None, None, &[]).unwrap_err(), "exists: Race");
+        assert!(create_profile_exact(t.path(), "../x", None, None, &[]).is_err());
+        let names: Vec<String> = read_info(t.path()).profiles.into_iter().map(|p| p.name).collect();
+        assert_eq!(names.len(), 2, "{names:?}");
     }
 
     #[test]

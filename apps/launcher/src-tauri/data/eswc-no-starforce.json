@@ -1,0 +1,12 @@
+{
+  "about": "TrackMania Nations ESWC builds without StarForce that may sit in C:\\Program Files (x86)\\TrackMania Nations ESWC. A copy there counts as a normal ESWC copy only when every file of one variant has exactly this SHA-256. The files are the ones the hub starts: TmNationsESWC.exe (the game) and TmNationsESWCLauncher.exe (Nadeo's settings launcher, it starts TmNationsESWC.exe). tmn.exe and tmn.dll are StarForce's own files (driver setup and protect.dll) and are the same in the protected original, so they never identify anything. Read by src/fsx.rs and scanner/scan.mjs.",
+  "variants": [
+    {
+      "name": "TMN ESWC 1.80 unofficial patch (18.09.2021), unpacked over the game",
+      "files": {
+        "TmNationsESWC.exe": "983bd12724739dcb0f876aeb3a4259154b068940f5167f57ede750ca452d8068",
+        "TmNationsESWCLauncher.exe": "4f22317a3b7bb4a6fd73a69dcca067e646f636ea21633584dbb05086a18ca773"
+      }
+    }
+  ]
+}
