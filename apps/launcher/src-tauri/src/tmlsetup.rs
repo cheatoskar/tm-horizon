@@ -131,6 +131,7 @@ pub async fn tmloader_setup_run(app: AppHandle, path: String) -> Result<(), Stri
 
 #[cfg(windows)]
 fn spawn_visible(p: &Path) -> Result<std::process::Child, String> {
+    let _g = crate::fsx::start_ok(p)?;
     match std::process::Command::new(p).current_dir(p.parent().unwrap_or(p)).spawn() {
         Ok(c) => Ok(c),
         // ERROR_ELEVATION_REQUIRED: let Windows show its permission prompt, and wait for that.

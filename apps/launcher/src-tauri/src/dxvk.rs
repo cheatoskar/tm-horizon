@@ -244,6 +244,9 @@ pub fn check_apply(dir: &Path, data: &Path, game: &str) -> Result<Mode, String> 
     if !crate::fsx::is_dir(dir) {
         return Err("notInstalled".into());
     }
+    if crate::fsx::starforce_dir(dir) {
+        return Err("blocked".into());
+    }
     if status(dir, data, game) == Status::On {
         return Err("alreadyOn".into());
     }
@@ -746,6 +749,7 @@ mod tests {
 
     #[test]
     fn refuses_missing_folder_and_protected_folder() {
+        let _g = crate::fsx::test_protect(&[], vec![]); // the real ESWC folder counts as StarForce here
         let e = env();
         assert_eq!(apply_in(&e.game.join("nope"), &e.data, "tmnf", b"X").unwrap_err(), "notInstalled");
         let eswc = crate::fsx::eswc_protected_dir();
@@ -850,6 +854,7 @@ mod tests {
 
     #[test]
     fn existing_dll_is_named_before_write_access() {
+        let _g = crate::fsx::test_protect(&[], vec![]); // the real ESWC folder counts as StarForce here
         let e = env();
         std::fs::write(e.game.join(DLL), b"TMVS").unwrap();
         assert_eq!(apply_admin(&e.game, &e.data, "tmuf", b"DXVK32", &fake_elevated).unwrap_err(), "foreignDll");

@@ -242,6 +242,7 @@ pub struct Spawn<'a> {
 
 /// Starts hidden, output into `log` (the previous log is kept as `.1`).
 pub fn spawn(s: &Spawn) -> io::Result<Proc> {
+    let _g = crate::fsx::start_ok(s.program).map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e))?;
     if s.log.exists() {
         let _ = std::fs::rename(s.log, s.log.with_extension("log.1"));
     }

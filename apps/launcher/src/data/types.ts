@@ -142,7 +142,8 @@ export interface GameView extends Title {
   installed: boolean;
   install?: InstallInfo;
   launchCommand?: string;
-  unsupported?: InstallInfo;
+  /** Copies with StarForce (the Program Files original, or a StarForce exe elsewhere): never started. */
+  unsupported?: InstallInfo[];
   note?: string;
 }
 

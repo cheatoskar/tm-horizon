@@ -260,10 +260,13 @@ fn rel_path(base: &Path, rel: &str) -> PathBuf {
 /// The game id of a legacy game folder (from its exe). The folder must not be blocked.
 pub fn legacy_game_of(dir: &Path) -> Result<&'static str, String> {
     if fsx::blocked(dir) {
-        return Err("This folder is protected (StarForce ESWC); nothing is written there.".into());
+        return Err("This folder is the ESWC version with StarForce copy protection; nothing is written there.".into());
     }
     if !fsx::is_dir(dir) {
         return Err(format!("Folder not found: {}", dir.display()));
+    }
+    if fsx::starforce_dir(dir) {
+        return Err(fsx::STARFORCE_MSG.into());
     }
     crate::scan::classify(dir).into_iter().map(|(g, _)| g).find(|g| is_legacy(g)).ok_or_else(|| "No ESWC, Sunrise or Original exe in this folder".to_string())
 }
@@ -1330,8 +1333,9 @@ const PLUGIN_PREFIX_TML: &str = "plugins/";
 /// The modules built into the Horizon Client; a client install or update puts all of them next to the
 /// core. Same list as HORIZON_MODULES in packages/shared/src/horizon.ts. Every other plugin id is a
 /// mod and stays opt-in.
-pub const HORIZON_MODULES: [&str; 10] = [
+pub const HORIZON_MODULES: [&str; 11] = [
     "eswc-autosave",
+    "game-settings",
     "input-display",
     "wr-hunter",
     "tmx-browser",
@@ -1418,6 +1422,30 @@ pub fn loader_state(dir: &Path) -> &'static str {
     }
 }
 
+/// Sizes of the Legacy Loader (dinput8.dll) that Horizon Client packages shipped. dinput8.dll is never read
+/// (house rule), so its size is what tells our loader from another one.
+const LOADER_SIZES: [u64; 1] = [4608];
+
+/// A Horizon Client that runs without an install record of ours (copied or installed by the package's own
+/// script): horizon\host.dll next to a loader that is ours (same size as the package's or a known one, or chained).
+/// Display only; install, update and uninstall do not use it. Some(version) when host.dll carries one.
+pub fn unrecorded_host(dir: &Path, pkg_loader_len: Option<u64>) -> Option<Option<String>> {
+    let loader = dir.join(LOADER);
+    if !loader.is_file() || read_record(&dir.join(HOST_DIR)).is_some() {
+        return None;
+    }
+    let host = dir.join(HOST_DIR).join(HOST_DLL);
+    if !fsx::is_file(&host) {
+        return None;
+    }
+    let size = std::fs::metadata(&loader).map(|m| m.len()).ok()?;
+    if !(dir.join(CHAIN).is_file() || LOADER_SIZES.contains(&size) || pkg_loader_len == Some(size)) {
+        return None;
+    }
+    let version = std::fs::read(&host).ok().and_then(|b| crate::proxymods::version_value(&b, "ProductVersion").or_else(|| crate::proxymods::version_value(&b, "FileVersion")));
+    Some(version)
+}
+
 pub fn autosave_present(dir: &Path) -> bool {
     fsx::is_file(&dir.join("eswc_autosave.dll")) || fsx::is_file(&dir.join("eswc_autosave.ini"))
 }
@@ -1457,6 +1485,7 @@ pub fn stage(dir: &Path, p: Package) {
 /// What installing/updating would do. Nothing is written.
 pub fn prepare(dir: &Path, data: &Path, pkg: Package) -> Result<Plan, String> {
     let game = legacy_game_of(dir)?;
+    crate::elevate::refuse_admin_folder(dir)?;
     let core = pkg.core(PLUGIN_PREFIX_LEGACY);
     if !core.iter().any(|(r, _)| is_loader_rel(r)) || !core.iter().any(|(r, _)| r.eq_ignore_ascii_case(&format!("{HOST_DIR}/{HOST_DLL}"))) {
         return Err("The package has no dinput8.dll or horizon/host.dll".into());
@@ -1502,6 +1531,7 @@ pub fn prepare(dir: &Path, data: &Path, pkg: Package) -> Result<Plan, String> {
 pub fn apply(dir: &Path, data: &Path) -> Result<String, String> {
     let pkg = staged().lock().unwrap().remove(&fsx::norm(dir)).ok_or("Nothing prepared; open the dialog again")?;
     legacy_game_of(dir)?;
+    crate::elevate::refuse_admin_folder(dir)?;
     let core = pkg.core(PLUGIN_PREFIX_LEGACY);
     let plan = plan_files(Kind::Legacy, dir, &core);
     let state = loader_state(dir);
@@ -1559,6 +1589,7 @@ pub fn apply(dir: &Path, data: &Path) -> Result<String, String> {
 /// `restore_previous` the dinput8.dll that was there before (ESWC Autosave ...) is put back.
 pub fn remove(dir: &Path, data: &Path, restore_previous: bool) -> Result<String, String> {
     legacy_game_of(dir)?;
+    crate::elevate::refuse_admin_folder(dir)?;
     let rec = read_record(&dir.join(HOST_DIR)).ok_or("Horizon Client is not installed here (no install record)")?;
     let root = backup_root(data);
     // dinput8.dll only when it is still ours; the user's settings files stay.
@@ -1598,6 +1629,10 @@ pub fn remove(dir: &Path, data: &Path, restore_previous: bool) -> Result<String,
 /// Installs one plugin from the package into `<base>\<prefix><id>\` (backup of replaced files).
 pub fn install_plugin(kind: Kind, base: &Path, data: &Path, pkg: &Package, id: &str) -> Result<String, String> {
     let prefix = if kind == Kind::Legacy { PLUGIN_PREFIX_LEGACY } else { PLUGIN_PREFIX_TML };
+    if kind == Kind::Legacy {
+        legacy_game_of(base)?;
+        crate::elevate::refuse_admin_folder(base)?;
+    }
     let plugins = pkg.plugins(prefix);
     let (files, meta) = plugins.get(id).ok_or_else(|| format!("No plugin {id} in Horizon Client {}", pkg.version))?;
     if meta.is_none() {
@@ -1626,6 +1661,10 @@ pub fn remove_plugin(kind: Kind, base: &Path, data: &Path, id: &str) -> Result<S
         return Err("bad plugin id".into());
     }
     let prefix = if kind == Kind::Legacy { PLUGIN_PREFIX_LEGACY } else { PLUGIN_PREFIX_TML };
+    if kind == Kind::Legacy {
+        legacy_game_of(base)?;
+        crate::elevate::refuse_admin_folder(base)?;
+    }
     let pdir = rel_path(base, &format!("{prefix}{id}"));
     fsx::check(&pdir)?;
     let mut rels = Vec::new();
@@ -1653,6 +1692,7 @@ pub fn remove_plugin(kind: Kind, base: &Path, data: &Path, id: &str) -> Result<S
 /// this folder and removes the chained loader (backup first). eswc_autosave.dll/.ini stay.
 pub fn migrate_autosave(dir: &Path, data: &Path, pkg: &Package) -> Result<String, String> {
     legacy_game_of(dir)?;
+    crate::elevate::refuse_admin_folder(dir)?;
     let plugins = pkg.plugins(PLUGIN_PREFIX_LEGACY);
     let id = AUTOSAVE_IDS.iter().find(|i| plugins.contains_key(**i)).ok_or_else(|| format!("Horizon Client {} has no Autosave plugin", pkg.version))?;
     let mut msg = install_plugin(Kind::Legacy, dir, data, pkg, id)?;
@@ -1791,6 +1831,10 @@ pub struct Status {
     pub runtime_modules: bool,
     pub autosave_present: bool,
     pub autosave_migrated: bool,
+    /// No install record, but the Horizon loader and host.dll are in the folder (display only).
+    pub host_running: bool,
+    /// Version read from such a host.dll, when it carries one.
+    pub host_version: Option<String>,
     pub plugins: Vec<PluginState>,
     pub backups: Vec<Backup>,
     pub has_log: bool,
@@ -1820,6 +1864,8 @@ pub fn status(dir: &Path, data: &Path, pkg: Result<Package, String>, src: Source
     let en = enabled(data, &dir_scope(dir));
     let runtime_modules = loads_at_runtime(installed.as_deref());
     let plugins = plugin_states(&host_root, pkg.as_ref(), PLUGIN_PREFIX_LEGACY, game, en.as_deref());
+    let loader_len = pkg.as_ref().and_then(|p| p.core(PLUGIN_PREFIX_LEGACY).into_iter().find(|(r, _)| is_loader_rel(r)).map(|(_, b)| b.len() as u64));
+    let unrecorded = unrecorded_host(dir, loader_len);
     let root = backup_root(data);
     let previous = rec.as_ref().and_then(|r| r.previous_backup.as_deref()).and_then(|id| backup_by_id(&root, dir, id).ok());
     Ok(Status {
@@ -1838,6 +1884,8 @@ pub fn status(dir: &Path, data: &Path, pkg: Result<Package, String>, src: Source
         previous,
         autosave_present: autosave_present(dir),
         autosave_migrated: plugins.iter().any(|p| AUTOSAVE_IDS.contains(&p.id.as_str()) && p.installed.is_some() && p.enabled),
+        host_running: unrecorded.is_some(),
+        host_version: unrecorded.flatten(),
         plugins,
         backups: list_backups(&root, dir),
         has_log: !log_files(&host_root, 1).is_empty(),
@@ -2734,7 +2782,17 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_starforce_copy_anywhere() {
+        let (_t, game, _) = sandbox("sfpe", "TmSunrise.exe");
+        assert!(legacy_game_of(&game).is_ok());
+        std::fs::write(game.join("TmSunrise.exe"), fsx::test_pe(&fsx::SF_SECTIONS)).unwrap();
+        assert_eq!(legacy_game_of(&game).unwrap_err(), fsx::STARFORCE_MSG);
+        assert!(legacy_target(&game, "dinput8.dll").is_err());
+    }
+
+    #[test]
     fn refuses_other_folders_and_paths() {
+        let _g = crate::fsx::test_protect(&[], vec![]); // the real ESWC folder counts as StarForce here
         let (_t, game, _) = sandbox("refuse", "TmNationsESWC.exe");
         assert!(legacy_target(&game, "TmNationsESWC.exe").is_err(), "only loader + horizon\\");
         assert!(legacy_target(&game, "horizon/../x.dll").is_err());
@@ -3005,5 +3063,56 @@ mod tests {
         assert!(s.shared && s.look.theme == 1, "{s:?}");
         // a folder outside any prefix falls back to the normal setup root
         assert_eq!(setup_root_for(t.path()), setup_root());
+    }
+
+    #[test]
+    fn unrecorded_client_is_detected_for_display_only() {
+        // Sunrise test folder: client copied by hand (no tmhorizon-install.json), our 4608-byte loader, host.dll.
+        let (_t, game, data) = sandbox("unrec", "TmSunrise.exe");
+        let host = game.join(HOST_DIR);
+        std::fs::create_dir_all(host.join("plugins/tmx-browser")).unwrap();
+        std::fs::write(host.join("plugins/tmx-browser/plugin.json"), r#"{"id":"tmx-browser","name":"TMX Browser","version":"0.3.0","enabled_by_default":true}"#).unwrap();
+        std::fs::write(host.join(HOST_DLL), b"MZ host without a version resource").unwrap();
+        std::fs::write(game.join(LOADER), vec![0u8; 4608]).unwrap();
+        assert_eq!(unrecorded_host(&game, None), Some(None));
+        let st = status(&game, &data, Err("x".into()), SourceInfo::default()).unwrap();
+        assert!(st.host_running && st.host_version.is_none() && st.installed.is_none());
+        assert_eq!(st.loader, "other");
+        assert!(st.plugins.iter().any(|p| p.id == "tmx-browser" && p.installed.is_some() && p.enabled));
+        // A version resource in host.dll is read.
+        let mut b = b"MZ ".to_vec();
+        b.extend("ProductVersion".encode_utf16().chain([0, 0]).flat_map(|u| u.to_le_bytes()));
+        b.extend("0.4.1".encode_utf16().chain([0]).flat_map(|u| u.to_le_bytes()));
+        std::fs::write(host.join(HOST_DLL), &b).unwrap();
+        assert_eq!(unrecorded_host(&game, None), Some(Some("0.4.1".to_string())));
+        // Another loader (other size) is not ours; the package's own loader size counts.
+        std::fs::write(game.join(LOADER), vec![0u8; 9000]).unwrap();
+        assert_eq!(unrecorded_host(&game, None), None);
+        assert_eq!(unrecorded_host(&game, Some(9000)), Some(Some("0.4.1".to_string())));
+        // No host.dll: nothing runs.
+        std::fs::remove_file(host.join(HOST_DLL)).unwrap();
+        assert_eq!(unrecorded_host(&game, Some(9000)), None);
+    }
+
+    #[test]
+    fn recorded_original_lists_its_modules_by_menu_switch() {
+        // Layout of TMO-horizon-test: record 0.4.1, no choice in TM Horizon, switches in settings\host.json.
+        // Proves the Rust side reports the modules as installed and enabled (the empty Home list was the frontend
+        // asking another install folder, not this).
+        let (_t, game, data) = sandbox("orig", "TMORIGINAL.EXE");
+        let host = game.join(HOST_DIR);
+        for (id, def) in [("controller-hotplug", "true"), ("wr-hunter", "false"), ("tmx-browser", "true"), ("tmvs", "true")] {
+            std::fs::create_dir_all(host.join("plugins").join(id)).unwrap();
+            std::fs::write(host.join("plugins").join(id).join("plugin.json"), format!(r#"{{"id":"{id}","name":"{id}","version":"1","games":["eswc","sunrise","original"],"enabled_by_default":{def}}}"#)).unwrap();
+        }
+        std::fs::create_dir_all(host.join("settings")).unwrap();
+        std::fs::write(host.join("settings/host.json"), r#"{"plugin.wr-hunter.enabled":1,"plugin.tmx-browser.enabled":0}"#).unwrap();
+        std::fs::write(host.join(HOST_DLL), b"MZ").unwrap();
+        std::fs::write(game.join(LOADER), vec![0u8; 4608]).unwrap();
+        std::fs::write(host.join("tmhorizon-install.json"), r#"{"version":"0.4.1","source":"x","files":["horizon/host.dll","dinput8.dll"],"sha256":{},"loaderSize":4608,"installedAt":"x","backupId":"x"}"#).unwrap();
+        let st = status(&game, &data, Err("x".into()), SourceInfo::default()).unwrap();
+        assert_eq!((st.installed.as_deref(), st.loader.as_str(), st.host_running), (Some("0.4.1"), "horizon", false));
+        let on: Vec<&str> = st.plugins.iter().filter(|p| p.installed.is_some() && p.enabled).map(|p| p.id.as_str()).collect();
+        assert_eq!(on, ["controller-hotplug", "tmvs", "wr-hunter"]);
     }
 }

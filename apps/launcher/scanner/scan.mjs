@@ -3,8 +3,10 @@
 // Openplanet, recent replays/maps. Writes src/generated/snapshot.json.
 //
 // Hard rules:
-// - Never open, list, hash or start anything inside the StarForce-protected
-//   "C:\Program Files (x86)\TrackMania Nations ESWC". Only existsSync on the folder.
+// - "C:\Program Files (x86)\TrackMania Nations ESWC" is where the StarForce-protected original installs:
+//   nothing inside it is opened, listed or started. Only the files named in
+//   src-tauri/data/eswc-no-starforce.json may be read and hashed (eswc-guard.mjs); when they match a known
+//   copy without StarForce, the folder is scanned like any ESWC folder.
 // - Never touch dinput8.dll in the unofficial ESWC folder (we only check the exe exists).
 // - Nothing is written outside this project.
 import fs from 'node:fs';
@@ -12,6 +14,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
+import { makeGuard, starforceExe } from './eswc-guard.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const outFile = path.join(here, '..', 'src', 'generated', 'snapshot.json');
@@ -22,7 +25,8 @@ const PF86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
 const PF = process.env.ProgramFiles || 'C:\\Program Files';
 const DOCS = path.join(HOME, 'Documents');
 
-const ESWC_ORIGINAL = path.join(PF86, 'TrackMania Nations ESWC'); // existence check only
+const ESWC_ORIGINAL = path.join(PF86, 'TrackMania Nations ESWC'); // existence check, then eswc-guard.mjs
+const eswcGuard = makeGuard(ESWC_ORIGINAL);
 
 const exists = (p) => { try { return fs.existsSync(p); } catch { return false; } };
 const readText = (p) => { guard(p); try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
@@ -31,10 +35,7 @@ const listDir = (p) => { guard(p); try { return fs.readdirSync(p, { withFileType
 const mtime = (p) => { try { return fs.statSync(p).mtime.toISOString(); } catch { return null; } };
 
 function guard(p) { // hoisted; used by readText/listDir
-  if (path.resolve(p).toLowerCase().startsWith(path.resolve(ESWC_ORIGINAL).toLowerCase())) {
-    throw new Error('refusing to touch the protected ESWC folder: ' + p);
-  }
-  return p;
+  return eswcGuard.check(p);
 }
 
 // ---------- Steam ----------
@@ -130,10 +131,21 @@ games.tmuf = { installs: forever('tmuf', 'TmUnitedForever', 'TmForever.exe', 'Tm
 {
   const dir = path.join(HOME, 'Games', 'TMN-ESWC-inoffiziell');
   const exe = path.join(dir, 'TmNationsESWC.exe');
+  // A StarForce exe there (PE sections, first 4 KiB) is unsupported like the Program Files original.
+  const sf = exists(exe) && starforceExe(exe);
+  const installs = exists(exe) && !sf ? [{ source: 'Unofficial 1.80 patch', path: dir, exe, modified: mtime(exe) }] : [];
+  // Nadeo's folder: a known copy without StarForce is a normal install; anything else is never looked into.
+  const cleared = exists(ESWC_ORIGINAL) && eswcGuard.isCleared();
+  if (cleared) {
+    const ex = path.join(ESWC_ORIGINAL, 'TmNationsESWC.exe');
+    installs.push({ source: 'Installer', path: ESWC_ORIGINAL, exe: ex, modified: mtime(ex) });
+  }
   games['tmn-eswc'] = {
-    installs: exists(exe) ? [{ source: 'Unofficial 1.80 patch', path: dir, exe, modified: mtime(exe) }] : [],
-    // Original StarForce version: folder existence only, never looked into.
-    unsupported: exists(ESWC_ORIGINAL) ? [{ source: 'Original (StarForce)', path: ESWC_ORIGINAL, note: 'Unsupported version' }] : [],
+    installs,
+    unsupported: [
+      ...(exists(ESWC_ORIGINAL) && !cleared ? [{ source: 'Original (StarForce)', path: ESWC_ORIGINAL, note: 'Unsupported version' }] : []),
+      ...(sf ? [{ source: 'StarForce', path: dir, note: 'Unsupported version' }] : []),
+    ],
   };
 }
 

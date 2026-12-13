@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronDown, Download, ExternalLink, FlaskConical, Layers, Loader2, Play, Settings2, ShoppingBag, X } from 'lucide-react';
-import { go, useHubState } from '../state';
+import { go, tasOnly, useHubState } from '../state';
 import { backend, isNative } from '../data/backend';
 import type { GameView } from '../data/types';
 import type { ModView } from '../data/model';
@@ -8,6 +8,7 @@ import { tn, tp, tr, useT } from '../i18n';
 import { LINUX_GUIDED, onLinux, openLinuxSetup } from './linuxOpen';
 import { GenIcon, glyphForMod } from './GenIcon';
 import { hubMod } from '../data/hub';
+import { useLegacyActive } from '../data/legacyActive';
 import { coverUrl, igdbCoverFocus } from '@tm-hub/shared/covers';
 import ownCovers from '../generated/covers-own.json';
 
@@ -317,8 +318,9 @@ export function ProfileSelect({ game }: { game: GameView }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  const list = hub.profilesFor(game.id);
+  const list = hub.shownFor(game.id);
   const cur = hub.profileFor(game.id);
+  const legacy = useLegacyActive(game);
   useEffect(() => {
     if (!open) return;
     const off = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
@@ -333,14 +335,21 @@ export function ProfileSelect({ game }: { game: GameView }) {
         <Layers size={18} className="psel-icon" />
         <span className="psel-text">
           <span className="psel-label">{t('common.profile')}</span>
-          <span className="psel-name">{cur?.name}</span>
+          <span className="psel-name">{cur?.name ?? t('profiles.tasOnly')}</span>
         </span>
-        <span className="psel-count">{tp('common.mods', cur?.mods.length ?? 0)}</span>
+        <span className="psel-count">{tp('common.mods', (cur?.mods.length ?? 0) + (legacy?.count ?? 0))}</span>
         <ChevronDown size={18} className="psel-chev" />
       </button>
       {open && (
         <div className="psel-menu">
-          {list.map((p) => (
+          {list.map((p) => tasOnly(p, hub.mode) ? (
+            <button key={p.id} className="psel-item tas-only" title={t('profiles.tasOnlyTip')}
+              onClick={() => { setOpen(false); hub.openInTas(key, p.id); }}>
+              <span className="psel-check" />
+              <span className="grow">{p.name}</span>
+              <span className="pill tiny muted">{t('profiles.tasOnly')}</span>
+            </button>
+          ) : (
             <button key={p.id} className={'psel-item' + (p.id === cur?.id ? ' on' : '')}
               onClick={() => { hub.selectProfile(key, p.id); setOpen(false); }}>
               <span className="psel-check">{p.id === cur?.id && <Check size={14} />}</span>

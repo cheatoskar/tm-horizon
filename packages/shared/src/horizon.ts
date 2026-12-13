@@ -7,6 +7,7 @@
 
 export const HORIZON_MODULES: readonly string[] = [
   'eswc-autosave', // Autosave & Login-Fix
+  'game-settings', // Volume, music, window mode (in the client package since 0.4.0)
   'input-display',
   'wr-hunter',
   'tmx-browser',

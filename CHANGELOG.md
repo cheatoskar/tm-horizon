@@ -1,5 +1,56 @@
 # Changelog
 
+## 0.5.7 "Launcher Preview" (2026-12-10)
+
+Windows, plus Linux experimental (AppImage built on Ubuntu 22.04, Arch package), built with
+`TMHUB_RELEASE_PREVIEW=1`. Release text: `docs/release/notes-0.5.7.md`.
+
+- Game page, Mods: *Update all* over the TMLoader mods of the profile that have a newer version (when two or more do), as the
+  mods TM Horizon installs itself already had. One after the other; a failed one says so and the rest go on, then one
+  message with how many were updated.
+- TMX upload: a crash, a reboot or an empty battery no longer makes old replays new (tester report 2026-12-09: "the next
+  session tries to upload every single replay file"). The settings and the handled list were already written on every change,
+  but which replay files had been looked at was kept only in memory, and "new" meant "written after the switch-on": every start
+  went through every replay since then again, and whatever was not on the handled list went out again (replays that had been
+  skipped, unreadable or dropped from the queue, an upload cut off by the crash). A saved watermark per game now marks what was
+  looked at, the handled list is checked again right before each upload, and the settings file keeps a copy of the previous save:
+  a damaged file falls back to it, and when both are damaged every switch starts off instead of reset to "everything is new".
+- TMX upload: off means off. Switching a game off drops its waiting uploads at once (also a job a folder scan or TMX lookup was
+  adding at that moment, and saved jobs at the next start), the 100% TMX mod's job is answered "off", TMNF off no longer sends
+  TMNF's Stadium replays to TMUF-X or a TMUF replay to TMNF-X as the second try, and the in-game TMX Upload module (Horizon Client
+  0.4.3) shows "Uploader: off in TM Horizon" and offers nothing. For that the handover port stays open while TM Horizon runs
+  (`"uploading": false` with every switch off).
+- Profiles: play mode lists TMLoader profiles with TMInterface again, greyed and marked "TAS only" (they used to vanish, so a
+  `default` profile that got TMInterface looked deleted). One click opens them in TAS mode; they are never picked as the play profile.
+  A new profile whose name exists already (any case, "Default" vs `default.yaml`) is refused with a note and an offer to select the
+  existing one, instead of silently being saved as "Default (2)".
+- TMX upload: the in-game note about an upload ("Replay uploaded to TMX", "Upload failed") only shows in the game the replay
+  came from. It went to every game with Horizon Client, so a TMNF auto-upload's "Upload failed" popped up in Sunrise (my test
+  2026-12-07). Mod updates and server events still go to every game.
+- Horizon Client: Game settings counts as part of the client package, so a client update updates it too and *Active mods* lists it.
+- Home, Nations ESWC, Sunrise and Original: *Active mods* was empty (not even the "no mods" text) while Horizon Client and my
+  shaders ran in the folder: the whole box was skipped for games without a mod loader, so the 0.5.6 entry for Horizon Client never
+  showed. It now lists Horizon Client with its switched-on modules and proxy-DLL mods such as TM Vibrant Shaders (the `d3d9.dll`),
+  or the "no mods" text. It reads the folder the game starts from, and the heading and the profile count show the same number.
+- Nations ESWC in `C:\Program Files (x86)\TrackMania Nations ESWC`: a copy without StarForce there is a normal ESWC copy now
+  (player report 2026-12-12: "Unsupported version with copy protection" for a game that runs). TM Horizon reads only
+  `TmNationsESWC.exe` and `TmNationsESWCLauncher.exe` in that folder and compares their SHA-256 with a short list (today the
+  unofficial 1.80 patch); on a match the copy is found, starts and is handled like ESWC anywhere else, otherwise nothing in the
+  folder is opened, as before. Even in a matching copy only those two exes start (never StarForce's `tmn.exe`), and every
+  start hashes them again and holds them until the game runs. The note for a blocked copy now says it is the StarForce version and links the Windows 10 version
+  on TMN-X. My own copy in that folder is Nadeo's StarForce original (`.sforce3` sections in the exe; `tmn.exe` and `tmn.dll` are
+  StarForce's driver setup and protect.dll and are the same in the patched copy), so it stays blocked. Program Files needs admin
+  rights: ESWC mods, Horizon Client and a hub loader (`dinput8.dll`) say so before anything is written instead of stopping on
+  "access denied"; files that can go through the UAC prompt (catalog mods without a loader, DXVK) still do.
+- StarForce copies outside Program Files: a game folder anywhere whose exe has StarForce sections (`.sforce3`, read from the
+  first 4 KiB of the exe) is treated like the original in Program Files: never started, no mods, no Horizon Client, no
+  separate installation. An ESWC copy like that shows up with the same note and link instead of as a game. Before, only
+  the Program Files folder and StarForce's `protect.dll` next to the exe were caught.
+- Home: the news card could start with a blank gap above the items. The check that hides cut-off items kept its hidden state on
+  items that moved when the list refreshed; it now runs after every render.
+- Openplanet plugin page: same layout as the other mod pages (one title, Install with its state in the action column next to the
+  openplanet.dev button, no second copy of the description or the game tag).
+
 ## 0.5.6 "Launcher Preview" (2026-12-01)
 
 Windows, plus Linux experimental (AppImage built on Ubuntu 22.04, Arch package), built with

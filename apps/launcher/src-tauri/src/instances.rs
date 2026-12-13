@@ -403,6 +403,9 @@ pub fn check(data: &Path, game: &str, source: &Path) -> Result<Check, String> {
     if !fsx::is_dir(source) {
         return Err(format!("Folder not found: {}", source.display()));
     }
+    if fsx::starforce_dir(source) {
+        return Err(fsx::STARFORCE_MSG.into());
+    }
     let root = root_for(data, source);
     if fsx::is_inside(&root, source) {
         return Err("TM Horizon's data folder is inside the game folder".into());
@@ -879,6 +882,7 @@ mod tests {
 
     #[test]
     fn eswc_user_folders_are_copies_and_starforce_is_refused() {
+        let _g = crate::fsx::test_protect(&[], vec![]); // the real ESWC folder counts as StarForce here
         let t = tempfile::tempdir().unwrap();
         let g = t.path().join("TMN-ESWC");
         std::fs::create_dir_all(g.join("GameData").join("Profiles")).unwrap();
@@ -895,6 +899,9 @@ mod tests {
         assert_eq!(i.user_dir, None, "ESWC keeps its data in the (copied) game folder");
         assert_eq!(std::fs::read_to_string(ip.join("Nadeo.ini")).unwrap(), "[TmNationsESWC]\r\nVersion=0.1.7.9\r\n");
         assert!(check(&data, "tmn-eswc", &fsx::eswc_protected_dir()).is_err(), "never the StarForce folder");
+        // A StarForce exe (PE sections) anywhere: no copy either.
+        std::fs::write(g.join("TmNationsESWC.exe"), fsx::test_pe(&fsx::SF_SECTIONS)).unwrap();
+        assert_eq!(check(&data, "tmn-eswc", &g).unwrap_err(), fsx::STARFORCE_MSG);
     }
 
     #[test]

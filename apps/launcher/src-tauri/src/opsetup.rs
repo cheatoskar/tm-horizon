@@ -308,6 +308,7 @@ pub fn nsis_dir_arg(dir: &Path) -> Option<String> {
 #[cfg(windows)]
 fn spawn_visible(p: &Path, dir: Option<&Path>) -> Result<std::process::Child, String> {
     use std::os::windows::process::CommandExt;
+    let _g = crate::fsx::start_ok(p)?;
     let mut cmd = std::process::Command::new(p);
     cmd.current_dir(p.parent().unwrap_or(p));
     if let Some(a) = dir.and_then(nsis_dir_arg) {

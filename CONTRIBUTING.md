@@ -49,7 +49,7 @@ These are what CI runs ([.github/workflows/ci.yml](.github/workflows/ci.yml)). T
 
 ## Rules that apply to the code
 
-- The safety rules in the [README](README.md#safety-rules-in-the-code) are not negotiable: nothing inside the StarForce folder is touched, downloads are https with pinned SHA-256 where there is a source of checksums, no Windows Defender exclusions, TAS tools stay offline.
+- The safety rules in the [README](README.md#safety-rules-in-the-code) are not negotiable: nothing inside the StarForce folder is touched (only a known copy without StarForce there counts as a normal folder), downloads are https with pinned SHA-256 where there is a source of checksums, no Windows Defender exclusions, TAS tools stay offline.
 - TM Horizon is a launcher, not an in-game mod, but what it installs follows the TMX rules for mods: [TMX rules for mods](https://github.com/cheatoskar/trackmania-internals/blob/main/modding/tmx-rules-for-mods.md).
 - Texts are short and plain. User-facing strings exist in English, Deutsch, Polski and Français; `npm run check-i18n -w @tm-hub/launcher` and `npm run check-i18n -w @tm-hub/web` check that none is missing.
 

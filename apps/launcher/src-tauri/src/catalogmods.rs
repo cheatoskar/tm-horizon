@@ -60,10 +60,11 @@ pub struct InstallSpec {
     pub star_force_blocked: Option<Vec<String>>,
 }
 
-/// StarForce-protected game folder: the protected ESWC folder (fsx), or a folder with StarForce's
-/// own files next to the exe (protect.dll / protect.exe of StarForce 3).
+/// StarForce-protected game folder: the protected ESWC folder (fsx), a game exe with StarForce sections
+/// (`fsx::starforce_dir`, from its PE header), or StarForce's own files next to the exe (protect.dll /
+/// protect.exe of StarForce 3).
 pub fn starforce_game(dir: &Path) -> bool {
-    fsx::blocked(dir) || ["protect.dll", "protect.exe"].iter().any(|f| dir.join(f).is_file())
+    fsx::starforce_dir(dir) || ["protect.dll", "protect.exe"].iter().any(|f| dir.join(f).is_file())
 }
 
 /// Is `rel` (a path inside the download, after strip) named in the spec's `starForceBlocked`?
@@ -364,6 +365,10 @@ pub fn prepare_in(spec: &InstallSpec, entry_id: &str, game: &str, root: &Path, g
     }
     let names: Vec<String> = files.iter().map(|(p, _)| p.clone()).collect();
     let dinput8 = spec.kind == "files" && dinput8_rules(spec, &names, game_dir)?;
+    // The elevated copy never writes a dinput8.dll: say so now instead of failing after the UAC prompt.
+    if dinput8 && needs_admin(root) {
+        return Err(crate::elevate::ADMIN_FOLDER.into());
+    }
     let mut warnings = Vec::new();
     if spec.kind == "tmloader-product" {
         let has_desc = files.iter().any(|(p, _)| p.to_lowercase().ends_with("description.yaml"));
@@ -674,6 +679,7 @@ mod tests {
 
     #[test]
     fn install_and_restore_in_a_sandbox() {
+        let _g = crate::fsx::test_protect(&[], vec![]); // the real ESWC folder counts as StarForce here
         let base = std::env::temp_dir().join(format!("tmh-cat-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let root = base.join("game");
@@ -837,7 +843,48 @@ mod tests {
     }
 
     #[test]
+    fn starforce_exe_outside_program_files_is_a_starforce_game() {
+        let t = tempfile::tempdir().unwrap();
+        let game = t.path().join("TMN ESWC");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("TmNationsESWC.exe"), fsx::test_pe(&fsx::PATCHED_SECTIONS)).unwrap();
+        let files = vec!["dinput8.dll".to_string()];
+        assert!(!starforce_game(&game));
+        assert_eq!(dinput8_rules(&loader_spec(Some(vec!["dinput8.dll"])), &files, &game), Ok(true));
+        std::fs::write(game.join("TmNationsESWC.exe"), fsx::test_pe(&fsx::SF_SECTIONS)).unwrap();
+        assert!(starforce_game(&game));
+        assert!(dinput8_rules(&loader_spec(Some(vec!["dinput8.dll"])), &files, &game).unwrap_err().contains("StarForce"));
+        assert!(target_with(&game, "dinput8.dll", true).is_err());
+        let e = prepare_in(&loader_spec(Some(vec!["dinput8.dll"])), "x", "tmn-eswc", &game, &game, t.path()).unwrap_err();
+        assert!(e.contains("StarForce"), "{e}");
+    }
+
+    #[test]
+    fn identified_eswc_copy_in_the_protected_folder_is_like_eswc_elsewhere() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("TrackMania Nations ESWC");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("TmNationsESWC.exe"), b"MZ 1.80 without StarForce").unwrap();
+        // StarForce's own files stay in such a copy; the exe that runs is what counts.
+        std::fs::write(root.join("tmn.dll"), b"MZ protect.dll").unwrap();
+        let _g = crate::fsx::test_protect(&[&root], vec![crate::fsx::test_variant("t", &[("TmNationsESWC.exe", b"MZ 1.80 without StarForce")])]);
+        let files = vec!["dinput8.dll".to_string(), "horizon-essentials.dll".to_string()];
+        assert!(!starforce_game(&root));
+        assert_eq!(dinput8_rules(&loader_spec(Some(vec!["dinput8.dll"])), &files, &root), Ok(true));
+        assert!(target_with(&root, "dinput8.dll", true).is_ok());
+        assert!(target(&root, "GameData/x.txt").is_ok());
+        assert!(target(&root, "dinput8.dll").is_err(), "without the hub's permission still never");
+        // Another exe there (StarForce's): back to refused.
+        std::fs::write(root.join("TmNationsESWC.exe"), b"MZ .sforce3 protected").unwrap();
+        assert!(starforce_game(&root));
+        assert!(dinput8_rules(&loader_spec(Some(vec!["dinput8.dll"])), &files, &root).unwrap_err().contains("StarForce"));
+        assert!(target_with(&root, "dinput8.dll", true).is_err());
+        assert!(target(&root, "GameData/x.txt").is_err());
+    }
+
+    #[test]
     fn dinput8_only_when_the_hub_named_it_and_never_for_starforce() {
+        let _g = crate::fsx::test_protect(&[], vec![]); // the real ESWC folder counts as StarForce here
         let t = tempfile::tempdir().unwrap();
         let game = t.path().join("TMS");
         std::fs::create_dir_all(&game).unwrap();

@@ -28,7 +28,7 @@ stub, see [docs/linux.md](docs/linux.md)).
 | Part | Where | What it does |
 |---|---|---|
 | Scan | `scan.rs` | Known folders, Steam (`libraryfolders.vdf`), Ubisoft Connect (registry `Launcher\Installs`), Epic manifests, the system's uninstall list, "Scan drives" (all fixed drives, skips Windows/ProgramData/AppData/system folders) and "Add folder". |
-| Guard | `fsx.rs` | Nothing inside `Program Files (x86)\TrackMania Nations ESWC` (StarForce) is read, listed or started; no `dinput8.dll` is ever touched. Tested. |
+| Guard | `fsx.rs` | Nothing inside `Program Files (x86)\TrackMania Nations ESWC` (StarForce) is read, listed or started, unless its `TmNationsESWC.exe` and `TmNationsESWCLauncher.exe` match a copy without StarForce in `data/eswc-no-starforce.json` (only those two files are read for that); no `dinput8.dll` is ever touched. Tested. |
 | Launch | `launch.rs` | Argument building per game (table below), unit tested; Wine/umu runner wrapping for Linux. |
 | Mods | `tmloader.rs`, `modindex.rs` | Index from TMLoader's servers, zip download, SHA-256 against the index, extraction into `database\TmForever\products\<Mod>\<version>\`, missing dependencies too, profile switch in `profiles\<name>.yaml` (same format TMLoader writes). Refused while TMLoader.exe, TmForever.exe or ShimRun.exe runs. Every replaced file is copied to `%LOCALAPPDATA%\com.tmhorizon.launcher\backups\<time>\` first. |
 | Maps, Skins | `web.rs`, `maps.rs`, `skins.rs` | TMX and ManiaPark in a child webview (they forbid frames). `.Gbx` and ManiaPark zips are saved into the game's folders; the shelf below offers Play and Folder. Logins persist in its own WebView2 profile (`%LOCALAPPDATA%\com.tmhorizon.launcher\EmbeddedWeb`), "Sign out" in Settings clears it. |
@@ -71,8 +71,9 @@ npm run shots         # Playwright screenshots at 1440x900 -> screens/ (preview 
 Real (from this PC or public sources):
 - Library: installed titles (Program Files, Steam `libraryfolders.vdf` + `appmanifest_*.acf`,
   Ubisoft Connect folder, Epic manifests, ManiaPlanet `Documents\ManiaPlanet\Packs\*.Title.Pack.gbx`).
-- The StarForce ESWC folder in Program Files is only checked for existence and listed as
-  unsupported; `scanner/scan.mjs` refuses to read or list anything inside it.
+- The StarForce ESWC folder in Program Files is checked for existence; only its game exe and Nadeo
+  launcher are hashed. A known copy without StarForce is listed like any ESWC install, anything else
+  as unsupported, and `scanner/scan.mjs` (`scanner/eswc-guard.mjs`) refuses to read or list it.
 - TMLoader profiles, installed mod versions and the program version, read from
   `%LOCALAPPDATA%\TMLoader` (read only).
 - Mod browser: the 7 servers in TMLoader's `config.yaml` (`<server>/index.json`, api 1), icons,

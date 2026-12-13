@@ -116,7 +116,8 @@ Optional switch per game (experimental, not tested in the game). On puts two fil
 and `dxvk.conf` (`d3d9.maxFrameLatency = 1`). The archive is cached in `<launcher data>\dxvk\`. The dialog lists
 the files first. `dxvk-journal.json` records path, SHA-256 and what was there before (always nothing).
 
-Refused, nothing written: the game runs; the folder is protected (the ESWC folder in Program Files, `fsx.rs`);
+Refused, nothing written: the game runs; the folder is protected (the ESWC folder in Program Files with the
+StarForce version, `fsx.rs`);
 a `d3d9.dll` is already there (TM Vibrant Shaders or the Sunrise repack's own proxy load the system d3d9 by full
 path, so DXVK cannot sit behind them; this is checked before write access, so the panel names it even in
 Program Files); a `dxvk.conf` that I did not write.

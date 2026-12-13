@@ -100,8 +100,9 @@ pub fn save(file: &Path, cache: &Path, q: &Queue) -> Result<(), String> {
     for j in &keep {
         let p = cache.join(cache_name(&j.sha));
         if !p.is_file() {
-            let tmp = p.with_extension("part");
-            std::fs::write(&tmp, &*j.bytes).and_then(|_| std::fs::rename(&tmp, &p)).map_err(|e| e.to_string())?;
+            // Flushed to disk before the queue file names it (fsx::write: temporary file, flush, rename), so a power
+            // loss never leaves a job whose replay copy is empty.
+            crate::fsx::write(&p, &j.bytes)?;
         }
     }
     let f = File { version: VERSION, next_id: q.next_id(), jobs: keep.iter().map(|j| saved(j)).collect() };
@@ -110,7 +111,7 @@ pub fn save(file: &Path, cache: &Path, q: &Queue) -> Result<(), String> {
     if let Ok(rd) = std::fs::read_dir(cache) {
         for e in rd.flatten() {
             let n = e.file_name().to_string_lossy().into_owned();
-            if (n.ends_with(".Replay.Gbx") || n.ends_with(".part")) && !wanted.contains(&n) {
+            if (n.ends_with(".Replay.Gbx") || n.ends_with(".part") || n.ends_with(".tmhub-tmp")) && !wanted.contains(&n) {
                 let _ = std::fs::remove_file(e.path());
             }
         }

@@ -161,17 +161,26 @@ function GameUpdates({ profile }: { profile: Profile | null }) {
     return m && m.latest && used && cmpVersion(m.latest, used) > 0 ? [{ m, e, used }] : [];
   });
   if (!rows.length) return null;
-  const run = async ({ m, e }: (typeof rows)[number]) => {
+  const run = async ({ m, e }: (typeof rows)[number], quiet = false) => {
     const key = 'mod:' + m.id;
     hub.setBusy((b) => ({ ...b, [key]: 'download' }));
     let r = m.installedVersions.includes(m.latest!) ? { ok: true, message: '' } : await backend.installMod(m.id, m.latest!, profile.name, false);
     if (r.ok && e.version) r = await backend.setProfileModVersion!(profile.name, m.id, m.latest!);
     hub.setBusy((b) => { const n = { ...b }; delete n[key]; return n; });
-    hub.toast(r.ok ? { message: t('rw.updated', { name: m.name, v: m.latest!, profile: profile.name }) } : r);
+    if (!quiet || !r.ok) hub.toast(r.ok ? { message: t('rw.updated', { name: m.name, v: m.latest!, profile: profile.name }) } : r);
+    return r.ok;
   };
+  // One after the other (TMLoader's database is one folder); a failed one says so and the rest go on.
+  const runAll = async () => {
+    let done = 0;
+    for (const x of rows) if (await run(x, true)) done++;
+    if (done) hub.toast({ message: t('rw.updatedAll', { n: done, profile: profile.name }) });
+  };
+  const anyBusy = rows.some((x) => !!hub.busy['mod:' + x.m.id]);
   return (
     <section className="gp-block">
-      <SectionHead hd title={t('rw.updates')} sub={String(rows.length)} />
+      <SectionHead hd title={t('rw.updates')} sub={String(rows.length)}
+        right={isNative && rows.length > 1 && <button className="btn primary sm" disabled={anyBusy} onClick={() => void runAll()}><ArrowUpCircle size={14} /> {t('updates.all', { n: rows.length })}</button>} />
       <div className="gp-upd">
         {rows.map((x) => (
           <div className="gp-upd-row" key={x.m.id}>
@@ -399,7 +408,7 @@ export function GamePage({ id }: { id: string }) {
         <div className="gp-pane gp-mods-cols">
           <div className="gm-main">{modsBlock}</div>
           <aside className="gm-side">
-            {hub.profilesFor(g.id).length > 0 && (
+            {hub.shownFor(g.id).length > 0 && (
               <section className="gp-block">
                 <SectionHead hd title={t('common.profile')} />
                 <ProfileSelect game={g} />

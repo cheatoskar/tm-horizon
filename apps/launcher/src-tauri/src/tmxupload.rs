@@ -103,6 +103,17 @@ pub struct GameCfg {
     pub enabled: bool,
     /// Unix ms when it was switched on: only files written after this count.
     pub since: u64,
+    /// Unix ms up to which this game's replay folders and host log were looked at: every replay file written
+    /// up to then has been handled (queued, uploaded or skipped). Saved, so after a restart (also a crash or a
+    /// power loss, which skip any clean-exit code) the old files are not new again.
+    pub scanned: u64,
+}
+
+impl GameCfg {
+    /// Files written before this are not looked at: after the switch-on and after the last look.
+    pub fn scan_from(&self) -> u64 {
+        self.since.max(self.scanned.saturating_add(1))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -145,6 +156,25 @@ impl Config {
     pub fn any_enabled(&self) -> bool {
         self.games.values().any(|g| g.enabled)
     }
+    /// The player turned this game's switch off (not just never on). A Forever replay then never goes to its
+    /// exchange, also not as the second try of the other Forever game.
+    pub fn switched_off(&self, game: &str) -> bool {
+        self.games.get(game).is_some_and(|g| !g.enabled)
+    }
+    /// Handled before: by file hash or by run (map + time).
+    pub fn is_done(&self, sha: &str, bytes: &[u8]) -> bool {
+        self.done.iter().any(|d| d == sha) || run_key(bytes).is_some_and(|k| self.done.contains(&k))
+    }
+    /// Moves the folder watermark of `game` forward (never back).
+    pub fn mark_scanned(&mut self, game: &str, upto: u64) -> bool {
+        match self.games.get_mut(game) {
+            Some(g) if g.enabled && upto > g.scanned => {
+                g.scanned = upto;
+                true
+            }
+            _ => false,
+        }
+    }
     pub fn add_history(&mut self, h: HistoryEntry) {
         self.history.insert(0, h);
         self.history.truncate(HISTORY_MAX);
@@ -167,12 +197,60 @@ impl Config {
     }
 }
 
-pub fn load_config(path: &Path) -> Config {
-    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+/// How the config file was found at start.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CfgState {
+    /// No file: first start.
+    Fresh,
+    Loaded,
+    /// The file was missing or damaged, the copy of the save before it was fine.
+    Backup,
+    /// File and copy damaged (e.g. a power loss while the disk cached the write): every switch is off.
+    Damaged,
 }
 
+/// `tmx-upload.json.bak`: the file as it was before the last save.
+pub fn backup_path(path: &Path) -> PathBuf {
+    let mut s = path.as_os_str().to_owned();
+    s.push(".bak");
+    PathBuf::from(s)
+}
+
+fn read_config(path: &Path) -> Result<Option<Config>, ()> {
+    match std::fs::read(path) {
+        Ok(b) => serde_json::from_slice(&b).map(Some).map_err(|_| ()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(()),
+    }
+}
+
+/// Reads the config. A damaged file never turns into "every replay is new": the copy of the previous save is
+/// used, and when that is damaged too, everything starts switched off (the player turns it on again, which only
+/// counts replays from then on).
+pub fn load_config_checked(path: &Path) -> (Config, CfgState) {
+    let main = read_config(path);
+    if let Ok(Some(c)) = main {
+        return (c, CfgState::Loaded);
+    }
+    match (main, read_config(&backup_path(path))) {
+        (_, Ok(Some(c))) => (c, CfgState::Backup),
+        (Ok(None), Ok(None)) => (Config::default(), CfgState::Fresh),
+        _ => (Config::default(), CfgState::Damaged),
+    }
+}
+
+pub fn load_config(path: &Path) -> Config {
+    load_config_checked(path).0
+}
+
+/// Writes the config right away on every change (there is no save at exit: a crash or a power loss would skip
+/// it). The previous file becomes `.bak` first, then the new one is written to a temporary file, flushed to
+/// disk and renamed into place (fsx::write). Whatever moment the power goes, one of the two files is whole.
 pub fn save_config(path: &Path, c: &Config) -> Result<(), String> {
     let s = serde_json::to_vec_pretty(c).map_err(|e| e.to_string())?;
+    if crate::fsx::is_file(path) {
+        let _ = std::fs::rename(path, backup_path(path));
+    }
     crate::fsx::write(path, &s)
 }
 
@@ -686,6 +764,13 @@ pub fn handover_json(version: &str, uploading: bool, sites: &[String], last: Opt
     .to_string()
 }
 
+/// The handover answer for a config: the exchanges whose switch is on; no last upload while every switch is off.
+pub fn handover_of(c: &Config) -> String {
+    let sites: Vec<String> = GAMES.iter().filter(|g| c.enabled(g)).filter_map(|g| site_of_game(g)).map(String::from).collect();
+    let on = c.any_enabled();
+    handover_json(env!("CARGO_PKG_VERSION"), on, &sites, c.history.iter().find(|h| h.result != "skipped").filter(|_| on))
+}
+
 fn http(status: u16, body: &str) -> String {
     let reason = match status {
         200 => "OK",
@@ -849,23 +934,53 @@ impl Service {
     pub fn with_dirs(config_dir: &Path, data_dir: &Path) -> Self {
         let cfg_path = config_dir.join("tmx-upload.json");
         let (queue_path, cache_dir) = (data_dir.join("queue.json"), data_dir.join("cache"));
-        let mut cfg = load_config(&cfg_path);
+        let (mut cfg, state) = load_config_checked(&cfg_path);
         let now = now_ms();
-        let r = crate::tmxqueue::load(&queue_path, &cache_dir, now);
+        if matches!(state, CfgState::Backup | CfgState::Damaged) {
+            // Keep the broken file for a bug report, and out of the way: the save below must not turn it into the
+            // backup copy (the good copy stays the backup).
+            let mut keep = cfg_path.as_os_str().to_owned();
+            keep.push(".damaged");
+            if std::fs::copy(&cfg_path, PathBuf::from(keep)).is_ok() && state == CfgState::Backup {
+                let _ = std::fs::remove_file(&cfg_path);
+            }
+        }
+        if state == CfgState::Damaged {
+            cfg.add_history(HistoryEntry {
+                at: now,
+                game: String::new(),
+                site: String::new(),
+                map: "Upload settings".into(),
+                time_ms: None,
+                source: "settings".into(),
+                result: "skipped".into(),
+                detail: DAMAGED.into(),
+                link: None,
+            });
+        }
+        let mut r = crate::tmxqueue::load(&queue_path, &cache_dir, now);
         let mut inner = Inner { bridge_state: "off".into(), ..Default::default() };
         for d in &r.dropped {
             cfg.add_history(HistoryEntry { at: now, game: d.game.clone(), site: d.site.clone(), map: d.map.clone(), time_ms: d.time_ms, source: d.source.clone(), result: "skipped".into(), detail: d.why.clone(), link: None });
         }
+        // Saved jobs of a game whose switch is off now (switched off, or the settings were damaged) are dropped
+        // like at the switch-off; the ones handled already (the crash came between the history and the queue
+        // file) go silently.
+        let (keep, gone): (Vec<Job>, Vec<Job>) = std::mem::take(&mut r.jobs).into_iter().partition(|j| j.source == "manual" || (cfg.enabled(&j.game) && !cfg.is_done(&j.sha, &j.bytes)));
+        let off_lines: Vec<HistoryEntry> = gone.iter().filter(|j| !cfg.is_done(&j.sha, &j.bytes)).map(|j| history_of(j, "skipped", SWITCHED_OFF, None, now)).collect();
+        for h in off_lines {
+            cfg.add_history(h);
+        }
         // The mod keeps offering a job until its /v1/result: don't take it a second time.
-        for j in &r.jobs {
+        for j in &keep {
             if let ModRef::Bridge { id, told: false, .. } = &j.mod_ref {
                 inner.pulled.insert(id.clone());
             }
         }
-        inner.queue.restore(r.jobs, r.next_id);
+        inner.queue.restore(keep, r.next_id);
         inner.cfg = cfg;
         let s = Service { cfg_path, queue_path, cache_dir, inner: Mutex::new(inner) };
-        if !r.dropped.is_empty() {
+        if !r.dropped.is_empty() || !gone.is_empty() || matches!(state, CfgState::Backup | CfgState::Damaged) {
             s.save(&s.inner.lock().unwrap());
         }
         s
@@ -896,10 +1011,18 @@ impl Service {
         if bytes.len() > MAX_REPLAY {
             return Err("Replay too large".into());
         }
-        let skip_unlisted = source != "manual" && unlisted_own_run(site, &bytes, &live_lookup);
+        let manual = source == "manual";
+        // Switched off: no TMX lookup either. admit() checks again under the lock (the switch may go off meanwhile).
+        if !manual && !self.inner.lock().unwrap().cfg.enabled(game) {
+            return Err(SWITCHED_OFF.into());
+        }
+        let skip_unlisted = !manual && unlisted_own_run(site, &bytes, &live_lookup);
         let mut i = self.inner.lock().unwrap();
         let (file_name, shown) = upload_names(file_name, &bytes, time_hint);
         let job = make_job(game, site, &file_name, shown, time_hint, source, bytes, ModRef::None);
+        if !manual && !i.cfg.enabled(game) {
+            return Err(SWITCHED_OFF.into());
+        }
         if skip_unlisted {
             if i.cfg.done.iter().any(|d| *d == job.sha) {
                 return Ok(());
@@ -909,7 +1032,7 @@ impl Service {
             self.save(&i);
             return Ok(());
         }
-        admit(&mut i, job, source == "manual", now_ms())?;
+        admit(&mut i, job, manual, now_ms())?;
         self.save(&i);
         Ok(())
     }
@@ -918,14 +1041,15 @@ impl Service {
 impl Service {
     /// A replay found in a folder could not be read just now. scan_new has already marked it as seen, which
     /// would drop it for good (and silently): forget that for two minutes so the next scan tries again.
-    /// After that it is noted in the history instead of vanishing.
-    pub fn unreadable(&self, game: &str, path: &Path, source: &str, now: u64) {
+    /// After that it is noted in the history instead of vanishing. Returns the file's time when it is tried again
+    /// (the saved folder watermark must stay below it).
+    pub fn unreadable(&self, game: &str, path: &Path, source: &str, now: u64) -> Option<u64> {
         let mut i = self.inner.lock().unwrap();
         let m = crate::fsx::mtime(path).and_then(|m| m.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0);
         if m + UNREADABLE_RETRY_MS > now {
             let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
             i.seen.remove(&seen_key(path, m, size));
-            return;
+            return Some(m);
         }
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         i.cfg.add_history(HistoryEntry {
@@ -940,6 +1064,23 @@ impl Service {
             link: None,
         });
         self.save(&i);
+        None
+    }
+
+    /// After a pass over `games`' folders at `now`: every file written up to 2 s before (scan_new's rule) has been
+    /// handled, except the ones tried again later (`hold`: the oldest of them). Saved at once when the pass found
+    /// files (they are queued or noted by now); a pass that found nothing only moves it in memory, the next save
+    /// takes it along (no file is waiting below it, so that is safe at any time).
+    fn mark_scanned(&self, games: &[&str], now: u64, hold: Option<u64>, found: bool) {
+        let upto = now.saturating_sub(2_000).min(hold.map(|h| h.saturating_sub(1)).unwrap_or(u64::MAX));
+        let mut i = self.inner.lock().unwrap();
+        let mut changed = false;
+        for g in games {
+            changed |= i.cfg.mark_scanned(g, upto);
+        }
+        if changed && found {
+            self.save(&i);
+        }
     }
 
     /// One pass over the Forever replay folder (`<documents>\TrackMania\Tracks\Replays`) for
@@ -947,20 +1088,25 @@ impl Service {
     /// were queued.
     pub fn scan_forever(&self, docs: &Path, now: u64) -> usize {
         let dirs = crate::tmxfolder::forever_dirs(docs);
-        let (tmnf_on, tmuf_on, since, mut seen) = {
+        let (tmnf_on, tmuf_on, tmnf_off, since, mut seen) = {
             let mut i = self.inner.lock().unwrap();
             let on = |g: &str| i.cfg.enabled(g);
-            let since = ["tmnf", "tmuf"].iter().filter(|g| on(g)).filter_map(|g| i.cfg.games.get(*g).map(|c| c.since)).min();
+            // Both games share the folder: from the earliest point either still needs.
+            let since = ["tmnf", "tmuf"].iter().filter(|g| on(g)).filter_map(|g| i.cfg.games.get(*g).map(|c| c.scan_from())).min();
             let (a, b) = (on("tmnf"), on("tmuf"));
             let Some(since) = since else { return 0 };
-            (a, b, since, std::mem::take(&mut i.seen))
+            (a, b, i.cfg.switched_off("tmnf"), since, std::mem::take(&mut i.seen))
         };
         let found = scan_new(&dirs, since, now, &mut seen);
         self.inner.lock().unwrap().seen = seen;
+        let any = !found.is_empty();
+        let mut hold: Option<u64> = None;
         let mut queued = 0;
         for p in found {
             let Some(bytes) = crate::fsx::read_bytes_prefix(&p, MAX_REPLAY + 1) else {
-                self.unreadable(if tmnf_on { "tmnf" } else { "tmuf" }, &p, "folder", now);
+                if let Some(m) = self.unreadable(if tmnf_on { "tmnf" } else { "tmuf" }, &p, "folder", now) {
+                    hold = Some(hold.map_or(m, |h| h.min(m)));
+                }
                 continue;
             };
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -969,7 +1115,7 @@ impl Service {
             if !autosave && mine.is_empty() {
                 mine = crate::tmxfolder::learn_logins(&dirs[0]);
             }
-            match crate::tmxfolder::decide(autosave, &bytes, &mine, tmnf_on, tmuf_on) {
+            match crate::tmxfolder::decide(autosave, &bytes, &mine, tmnf_on, tmuf_on, tmnf_off) {
                 crate::tmxfolder::Decision::Take { game, login } => {
                     if let Some(l) = login {
                         let mut i = self.inner.lock().unwrap();
@@ -1001,6 +1147,72 @@ impl Service {
                 }
             }
         }
+        self.mark_scanned(&["tmnf", "tmuf"], now, hold, any);
+        queued
+    }
+
+    /// One pass over the replay folders and the Horizon Host log of ESWC / Sunrise / Original (folders from the
+    /// scan, `Inner::folders`). Returns how many replays were queued.
+    pub fn scan_legacy(&self, now: u64) -> usize {
+        let (games, folders) = {
+            let i = self.inner.lock().unwrap();
+            let g: Vec<(String, u64)> = GAMES.iter().filter(|g| !mod_game(g)).filter_map(|g| i.cfg.games.get(*g).filter(|c| c.enabled).map(|c| (g.to_string(), c.scan_from()))).collect();
+            (g, i.folders.clone())
+        };
+        let mut queued = 0;
+        for (game, since) in games {
+            let Some(install) = folders.get(&game) else { continue };
+            let mut found: Vec<(PathBuf, &'static str)> = vec![];
+            let mut seen = std::mem::take(&mut self.inner.lock().unwrap().seen);
+            for p in scan_new(&watch_dirs(install), since, now, &mut seen) {
+                found.push((p, "folder"));
+            }
+            self.inner.lock().unwrap().seen = seen;
+            // Horizon Host: REPLAY_SAVED lines in its newest log (only new lines; after a restart the replay's
+            // own time still has to be past the saved watermark).
+            if let Some(log) = host_log(install) {
+                let key = crate::fsx::norm(&log);
+                let len = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
+                let pos = self.inner.lock().unwrap().log_pos.get(&key).copied();
+                let modified_after = crate::fsx::mtime(&log).and_then(|m| m.duration_since(UNIX_EPOCH).ok()).is_some_and(|d| d.as_millis() as u64 >= since);
+                let from = match pos {
+                    Some(p) if p <= len => p,
+                    // First look at this log: only if it was written after enabling, from the start.
+                    _ if modified_after => 0,
+                    _ => len,
+                };
+                if len > from {
+                    if let Ok(mut f) = std::fs::File::open(&log) {
+                        use std::io::{Seek, SeekFrom};
+                        let mut buf = vec![];
+                        if f.seek(SeekFrom::Start(from)).is_ok() && f.take(1 << 20).read_to_end(&mut buf).is_ok() {
+                            for (_src, path) in parse_host_events(&String::from_utf8_lossy(&buf)) {
+                                let p = PathBuf::from(path);
+                                let fresh = crate::fsx::mtime(&p).and_then(|m| m.duration_since(UNIX_EPOCH).ok()).is_some_and(|d| d.as_millis() as u64 >= since);
+                                if fresh {
+                                    found.push((p, "host"));
+                                }
+                            }
+                        }
+                    }
+                }
+                self.inner.lock().unwrap().log_pos.insert(key, len);
+            }
+            let any = !found.is_empty();
+            let mut hold: Option<u64> = None;
+            for (p, src) in found {
+                match self.enqueue_file(&game, &p, src, None) {
+                    Ok(()) => queued += 1,
+                    Err(e) if e == NOT_READABLE && src == "folder" => {
+                        if let Some(m) = self.unreadable(&game, &p, src, now) {
+                            hold = Some(hold.map_or(m, |h| h.min(m)));
+                        }
+                    }
+                    Err(_) => {}
+                }
+            }
+            self.mark_scanned(&[game.as_str()], now, hold, any);
+        }
         queued
     }
 }
@@ -1030,13 +1242,20 @@ pub fn make_job(game: &str, site: &str, file_name: &str, map: String, time_ms: O
 /// Rules before a job is queued: not handled before (manual uploads may repeat). A header that says
 /// validable="0" is NOT a reason to skip: the Original, Sunrise and ESWC autosaves all carry it, also for plain
 /// solo runs, and TMX accepts them. TMX decides; its refusal text lands in the history.
+/// Automatic sources only queue for a game whose switch is on (checked under the lock, so a switch-off during a
+/// folder scan or a TMX lookup still wins). "Upload replay..." by hand is a single explicit upload and needs no switch.
 pub fn admit(i: &mut Inner, job: Job, manual: bool, now: u64) -> Result<Option<u64>, String> {
-    if !manual && (i.cfg.done.iter().any(|d| *d == job.sha) || run_key(&job.bytes).is_some_and(|k| i.cfg.done.iter().any(|d| *d == k))) {
+    if !manual && !i.cfg.enabled(&job.game) {
+        return Err(SWITCHED_OFF.into());
+    }
+    if !manual && i.cfg.is_done(&job.sha, &job.bytes) {
         return Ok(None);
     }
-    let _ = manual;
     Ok(i.queue.push(job, now))
 }
+
+const SWITCHED_OFF: &str = "Auto-upload turned off";
+const DAMAGED: &str = "The upload settings could not be read (the PC went off while they were saved?). Auto-upload is off: turn it on again, only new replays count.";
 
 /// The replay's driver is the map's author (compared by login).
 fn is_own_map_run(bytes: &[u8]) -> bool {
@@ -1082,7 +1301,8 @@ pub fn status_of(i: &Inner, now: u64) -> Status {
             .collect(),
         confirmed: i.cfg.confirmed,
         bridge: BridgeView { state: i.bridge_state.clone(), r#mod: i.bridge_mod.clone() },
-        handover_port: i.handover.as_ref().map(|h| h.port),
+        // The endpoint is up all the time; the extension only hands over while a switch is on.
+        handover_port: i.handover.as_ref().filter(|_| i.cfg.any_enabled()).map(|h| h.port),
         signin: i.signin.iter().cloned().collect(),
         queue: i
             .queue
@@ -1109,13 +1329,14 @@ pub fn status_of(i: &Inner, now: u64) -> Status {
 /// other one (2026-11-26: a TMUF-X track driven in TMUF went to TMNF-X, "Could not find a track"). Every other
 /// answer, refusals included (Competition Patch rules, slower than the record), stays as it is.
 /// Returns the exchange that answered last and its outcome.
-pub fn upload_on_track_site(up: &dyn Uploader, host: String, name: &str, bytes: &[u8]) -> (String, Outcome) {
+/// `alt_ok`: the other exchange may be tried (not when the player switched that game off).
+pub fn upload_on_track_site(up: &dyn Uploader, host: String, name: &str, bytes: &[u8], alt_ok: bool) -> (String, Outcome) {
     let out = match up.upload(&host, name, bytes) {
         Ok(raw) => classify(&host, &raw),
         Err(e) => Outcome::Retry(e),
     };
     let Outcome::Refused(d) = &out else { return (host, out) };
-    let Some(alt) = other_forever(&host).filter(|_| track_not_on_site(d)) else { return (host, out) };
+    let Some(alt) = other_forever(&host).filter(|_| alt_ok && track_not_on_site(d)) else { return (host, out) };
     let alt_out = match up.upload(alt, name, bytes) {
         Ok(raw) => classify(alt, &raw),
         Err(e) => Outcome::Retry(e),
@@ -1132,14 +1353,40 @@ pub type Tell = (u16, String, bool, String);
 /// One worker step: uploads the next due job with `up`. Returns (did something, mod result to post).
 pub fn step(svc: &Service, up: &dyn Uploader) -> (bool, Option<Tell>) {
     let now = now_ms();
-    let (id, host, name, bytes) = {
+    let (id, host, name, bytes, alt_ok) = {
         let mut i = svc.inner.lock().unwrap();
         let Some(ix) = i.queue.next_due(now) else { return (false, None) };
+        // Last check before anything goes out, against the saved state: the game's switch is still on, and the
+        // replay was not handled already (a queue restored after a crash, a second copy of a run that went).
+        let (manual, off, done) = {
+            let j = &i.queue.jobs[ix];
+            (j.source == "manual", !i.cfg.enabled(&j.game), i.cfg.is_done(&j.sha, &j.bytes))
+        };
+        if !manual && (off || done) {
+            let j = i.queue.jobs.remove(ix);
+            let why = if off { format!("Auto-upload to {} is off in TM Horizon", j.site) } else { "TM Horizon already has this replay".into() };
+            if off {
+                i.cfg.add_history(history_of(&j, "skipped", SWITCHED_OFF, None, now));
+            }
+            let tell = match &j.mod_ref {
+                ModRef::Bridge { port, id, told: false } => {
+                    i.pulled.remove(id);
+                    Some((*port, id.clone(), false, why))
+                }
+                _ => None,
+            };
+            svc.save(&i);
+            return (true, tell);
+        }
+        let switched_off_alt = {
+            let site = &i.queue.jobs[ix].site;
+            other_forever(site).and_then(game_of_site).is_some_and(|g| i.cfg.switched_off(g))
+        };
         let j = &mut i.queue.jobs[ix];
         j.state = "uploading".into();
-        (j.id, j.site.clone(), j.file_name.clone(), j.bytes.clone())
+        (j.id, j.site.clone(), j.file_name.clone(), j.bytes.clone(), manual || !switched_off_alt)
     };
-    let (host, out) = upload_on_track_site(up, host, &name, &bytes);
+    let (host, out) = upload_on_track_site(up, host, &name, &bytes, alt_ok);
     let now = now_ms();
     let mut i = svc.inner.lock().unwrap();
     // the job goes on (history, sign-in wait, retries) on the exchange the track is on
@@ -1287,12 +1534,20 @@ pub fn set_enabled(svc: &Service, game: &str, enabled: bool, confirm: bool) -> R
     }
     g.enabled = enabled;
     if !enabled {
-        // Waiting jobs of that game go (the mod hears nothing more; its queue lapses with the game).
+        // Waiting jobs of that game go at once: dropped, not held. Held jobs would go up at the next switch-on,
+        // maybe days later and from before that switch-on, which is what "off" must not do. Only an upload that is
+        // on its way already finishes (the request is out).
         let now = now_ms();
-        let gone: Vec<Job> = i.queue.jobs.iter().filter(|j| j.game == game && j.state != "uploading").cloned().collect();
-        i.queue.jobs.retain(|j| !(j.game == game && j.state != "uploading"));
+        let gone_now = |j: &Job| j.game == game && j.state != "uploading";
+        let gone: Vec<Job> = i.queue.jobs.iter().filter(|j| gone_now(j)).cloned().collect();
+        i.queue.jobs.retain(|j| !gone_now(j));
         for j in gone {
-            i.cfg.add_history(history_of(&j, "skipped", "Auto-upload turned off", None, now));
+            // The mod keeps offering its job until /v1/result: forget that it was taken, so the next offer is
+            // answered "off in TM Horizon" and the mod's queue moves on.
+            if let ModRef::Bridge { id, told: false, .. } = &j.mod_ref {
+                i.pulled.remove(id);
+            }
+            i.cfg.add_history(history_of(&j, "skipped", SWITCHED_OFF, None, now));
         }
     }
     svc.save(&i);
@@ -1435,17 +1690,18 @@ pub mod app {
         let mut i = svc.inner.lock().unwrap();
         i.folders = folders;
         let on = i.cfg.any_enabled();
-        if on && i.handover.is_none() {
+        // The endpoint stays up while TM Horizon runs, also with every switch off ("uploading": false, no sites):
+        // the in-game TMX Upload module reads it to show that upload is off for its game. The extension treats
+        // "uploading": false like no answer (it takes the mod's replays itself).
+        let no_ports = std::env::var_os("TMHUB_NO_BRIDGE").is_some_and(|v| !v.is_empty() && v != "0"); // screenshot/test builds
+        if i.handover.is_none() && !no_ports {
             let a = app.clone();
             let body: Arc<dyn Fn() -> String + Send + Sync> = Arc::new(move || {
                 let svc = a.state::<Service>();
                 let i = svc.inner.lock().unwrap();
-                let sites: Vec<String> = GAMES.iter().filter(|g| i.cfg.enabled(g)).filter_map(|g| site_of_game(g)).map(String::from).collect();
-                handover_json(env!("CARGO_PKG_VERSION"), i.cfg.any_enabled(), &sites, i.cfg.history.iter().find(|h| h.result != "skipped"))
+                handover_of(&i.cfg)
             });
             i.handover = Handover::start(&HANDOVER_PORTS, body).ok();
-        } else if !on {
-            i.handover = None;
         }
         if !on {
             i.bridge_state = "off".into();
@@ -1557,68 +1813,17 @@ pub mod app {
     fn watch_once<R: Runtime>(app: &AppHandle<R>) {
         let svc = app.state::<Service>();
         // TMNF / TMUF: the Documents replay folder (works with or without the 100% TMX mod).
-        if svc.inner.lock().unwrap().cfg.enabled("tmnf") || svc.inner.lock().unwrap().cfg.enabled("tmuf") {
-            if let Some(docs) = crate::platform::documents_dir() {
-                if svc.scan_forever(&docs, now_ms()) > 0 {
-                    emit(app);
-                }
-            }
-        }
-        let (games, folders) = {
+        let forever = {
             let i = svc.inner.lock().unwrap();
-            let g: Vec<(String, u64)> = GAMES.iter().filter(|g| !mod_game(g)).filter_map(|g| i.cfg.games.get(*g).filter(|c| c.enabled).map(|c| (g.to_string(), c.since))).collect();
-            (g, i.folders.clone())
+            i.cfg.enabled("tmnf") || i.cfg.enabled("tmuf")
         };
-        if games.is_empty() {
-            return;
-        }
-        let now = now_ms();
-        let mut found: Vec<(String, PathBuf, &'static str)> = vec![];
-        for (game, since) in games {
-            let Some(install) = folders.get(&game) else { continue };
-            let mut seen = std::mem::take(&mut svc.inner.lock().unwrap().seen);
-            for p in scan_new(&watch_dirs(install), since, now, &mut seen) {
-                found.push((game.clone(), p, "folder"));
-            }
-            svc.inner.lock().unwrap().seen = seen;
-            // Horizon Host: REPLAY_SAVED lines in its newest log (only new lines).
-            if let Some(log) = host_log(install) {
-                let key = crate::fsx::norm(&log);
-                let len = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
-                let pos = svc.inner.lock().unwrap().log_pos.get(&key).copied();
-                let modified_after = crate::fsx::mtime(&log).and_then(|m| m.duration_since(UNIX_EPOCH).ok()).is_some_and(|d| d.as_millis() as u64 >= since);
-                let from = match pos {
-                    Some(p) if p <= len => p,
-                    // First look at this log: only if it was written after enabling, from the start.
-                    _ if modified_after => 0,
-                    _ => len,
-                };
-                if len > from {
-                    if let Ok(mut f) = std::fs::File::open(&log) {
-                        use std::io::{Seek, SeekFrom};
-                        let mut buf = vec![];
-                        if f.seek(SeekFrom::Start(from)).is_ok() && f.take(1 << 20).read_to_end(&mut buf).is_ok() {
-                            for (_src, path) in parse_host_events(&String::from_utf8_lossy(&buf)) {
-                                let p = PathBuf::from(path);
-                                let fresh = crate::fsx::mtime(&p).and_then(|m| m.duration_since(UNIX_EPOCH).ok()).is_some_and(|d| d.as_millis() as u64 >= since);
-                                if fresh {
-                                    found.push((game.clone(), p, "host"));
-                                }
-                            }
-                        }
-                    }
-                }
-                svc.inner.lock().unwrap().log_pos.insert(key, len);
-            }
-        }
         let mut any = false;
-        for (game, p, src) in found {
-            match svc.enqueue_file(&game, &p, src, None) {
-                Ok(()) => any = true,
-                Err(e) if e == NOT_READABLE && src == "folder" => svc.unreadable(&game, &p, src, now),
-                Err(_) => {}
+        if forever {
+            if let Some(docs) = crate::platform::documents_dir() {
+                any |= svc.scan_forever(&docs, now_ms()) > 0;
             }
         }
+        any |= svc.scan_legacy(now_ms()) > 0;
         if any {
             emit(app);
         }
@@ -1939,27 +2144,27 @@ mod tests {
     fn forever_upload_goes_to_the_exchange_of_the_track() {
         // TMUF via TMLoader reports "tmnf": a TMUF-X track is found on the second try
         let up = SiteUploader { has_track: vec!["tmuf.exchange"], asked: Mutex::new(vec![]) };
-        let (host, out) = upload_on_track_site(&up, "tmnf.exchange".into(), "r.Replay.Gbx", b"x");
+        let (host, out) = upload_on_track_site(&up, "tmnf.exchange".into(), "r.Replay.Gbx", b"x", true);
         assert_eq!(host, "tmuf.exchange");
         assert_eq!(out, Outcome::Done { link: Some("https://tmuf.exchange/trackshow/5958".into()), track: Some("001_La_Terre".into()) });
         assert_eq!(*up.asked.lock().unwrap(), vec!["tmnf.exchange", "tmuf.exchange"]);
         // the other way round too (a Nations track driven in TMUF)
         let up = SiteUploader { has_track: vec!["tmnf.exchange"], asked: Mutex::new(vec![]) };
-        assert_eq!(upload_on_track_site(&up, "tmuf.exchange".into(), "r", b"x").0, "tmnf.exchange");
+        assert_eq!(upload_on_track_site(&up, "tmuf.exchange".into(), "r", b"x", true).0, "tmnf.exchange");
         // on neither: the first answer stays, one try each
         let up = SiteUploader { has_track: vec![], asked: Mutex::new(vec![]) };
-        let (host, out) = upload_on_track_site(&up, "tmnf.exchange".into(), "r", b"x");
+        let (host, out) = upload_on_track_site(&up, "tmnf.exchange".into(), "r", b"x", true);
         assert_eq!(host, "tmnf.exchange");
         assert!(matches!(out, Outcome::Refused(d) if track_not_on_site(&d)));
         assert_eq!(up.asked.lock().unwrap().len(), 2);
         // TMX's Competition Patch rule is final: no second exchange
         let up = SiteUploader { has_track: vec!["tmuf.exchange"], asked: Mutex::new(vec![]) };
-        let (_, out) = upload_on_track_site(&up, "tmnf.exchange".into(), "r", b"NADEO");
+        let (_, out) = upload_on_track_site(&up, "tmnf.exchange".into(), "r", b"NADEO", true);
         assert!(matches!(out, Outcome::Refused(d) if d.contains("Competition Patch")));
         assert_eq!(up.asked.lock().unwrap().len(), 1);
         // the old exchanges have no partner
         let up = SiteUploader { has_track: vec!["tmuf.exchange"], asked: Mutex::new(vec![]) };
-        let (host, _) = upload_on_track_site(&up, "original.tm-exchange.com".into(), "r", b"x");
+        let (host, _) = upload_on_track_site(&up, "original.tm-exchange.com".into(), "r", b"x", true);
         assert_eq!(host, "original.tm-exchange.com");
         assert_eq!(up.asked.lock().unwrap().len(), 1);
     }
@@ -2077,6 +2282,7 @@ mod tests {
     #[test]
     fn not_validable_goes_to_tmx_and_duplicates_are_skipped() {
         let (_t, s) = svc();
+        set_enabled(&s, "tmn-eswc", true, true).unwrap();
         let mut i = s.inner.lock().unwrap();
         // validable="0" is on every Original/Sunrise/ESWC autosave and TMX takes them: queued, not skipped
         let j = make_job("tmn-eswc", "nations.tm-exchange.com", "lan.Replay.Gbx", "lan".into(), None, "folder", replay_bytes("x", false), ModRef::None);
@@ -2089,6 +2295,7 @@ mod tests {
         assert!(admit(&mut i2, m, true, 0).unwrap().is_some(), "manual too");
         let ok = make_job("tmn-eswc", "nations.tm-exchange.com", "a.Replay.Gbx", "a".into(), None, "folder", replay_bytes("y", true), ModRef::None);
         let (_t3, s3) = svc();
+        set_enabled(&s3, "tmn-eswc", true, true).unwrap();
         let mut i3 = s3.inner.lock().unwrap();
         i3.cfg.mark_done(&ok.sha);
         assert_eq!(admit(&mut i3, ok.clone(), false, 0), Ok(None), "already handled");
@@ -2130,6 +2337,7 @@ mod tests {
         let up = HttpUploader { port: ex.port, signed_in: AtomicBool::new(true) };
         // Both copies of one run in the same scan: the full one replaces the autosave in the queue.
         let (_t, s) = svc();
+        set_enabled(&s, "tm-original", true, true).unwrap();
         {
             let mut i = s.inner.lock().unwrap();
             let auto = make_job("tm-original", "original.tm-exchange.com", "me_A.Replay.gbx", "A".into(), None, "folder", replay_bytes("NOTVALID", false), ModRef::None);
@@ -2142,6 +2350,7 @@ mod tests {
         assert_eq!(s.status().history[0].result, "ok");
         // The other order, or the full copy turning up later: the refused autosave does not settle the run.
         let (_t2, s2) = svc();
+        set_enabled(&s2, "tm-original", true, true).unwrap();
         {
             let mut i = s2.inner.lock().unwrap();
             let auto = make_job("tm-original", "original.tm-exchange.com", "me_A.Replay.gbx", "A".into(), None, "folder", replay_bytes("NOTVALID", false), ModRef::None);
@@ -2499,5 +2708,574 @@ mod tests {
         let s2 = Service::with_dirs(cfg.path(), data.path());
         assert!(s2.inner.lock().unwrap().queue.jobs.is_empty());
         assert_eq!(std::fs::read_dir(data.path().join("cache")).unwrap().count(), 0);
+    }
+
+    // ------------------------------------------------------------ crash / power loss, switch off (tester 2026-12-09)
+
+    /// A legacy game's install with its replay folders, the game switched on a minute ago.
+    fn legacy_setup(s: &Service, game: &str) -> (tempfile::TempDir, Vec<PathBuf>) {
+        let d = tempfile::tempdir().unwrap();
+        let dirs = watch_dirs(d.path());
+        for x in &dirs {
+            std::fs::create_dir_all(x).unwrap();
+        }
+        set_enabled(s, game, true, true).unwrap();
+        let mut i = s.inner.lock().unwrap();
+        i.cfg.games.get_mut(game).unwrap().since = now_ms() - 60_000;
+        i.folders.insert(game.into(), d.path().to_path_buf());
+        s.save(&i);
+        (d, dirs)
+    }
+
+    fn run(uid: &str, time: u32) -> Vec<u8> {
+        replay_sample_run("me", "me", "Stadium", uid, time)
+    }
+
+    /// A new process on the same folders, after the old one was killed (no exit code ran: `forget`).
+    fn restart(old: Service, cfg: &Path, data: &Path, folders: &[(&str, &Path)]) -> Service {
+        std::mem::forget(old);
+        let s = Service::with_dirs(cfg, data);
+        for (g, p) in folders {
+            s.inner.lock().unwrap().folders.insert(g.to_string(), p.to_path_buf());
+        }
+        s
+    }
+
+    /// Writes a replay file as if it had been saved `ms_ago` milliseconds ago.
+    fn put_aged(p: &Path, bytes: &[u8], ms_ago: u64) {
+        std::fs::write(p, bytes).unwrap();
+        let f = std::fs::File::options().write(true).open(p).unwrap();
+        f.set_modified(std::time::SystemTime::now() - Duration::from_millis(ms_ago)).unwrap();
+    }
+
+    #[test]
+    fn a_crash_or_power_loss_never_uploads_old_replays_again() {
+        let (cfg, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let ex = fake_exchange(0);
+        let up = HttpUploader { port: ex.port, signed_in: AtomicBool::new(true) };
+        let s = Service::with_dirs(cfg.path(), data.path());
+        let (inst, dirs) = legacy_setup(&s, "tm-original");
+        // Three runs in the folders, one also named by the Horizon Host's log.
+        for (n, (uid, t)) in [("U1", 11_000), ("U2", 12_000), ("U3", 13_000)].iter().enumerate() {
+            put_aged(&dirs[n].join(format!("{uid}.Replay.Gbx")), &run(uid, *t), 10_000);
+        }
+        let logs = inst.path().join("horizon").join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("host.log"), format!("event: replay saved by eswc-autosave: {}\n", dirs[0].join("U1.Replay.Gbx").display())).unwrap();
+        assert_eq!(s.scan_legacy(now_ms()), 4, "three files, one of them twice (folder + log), one job each");
+        assert_eq!(s.inner.lock().unwrap().queue.jobs.len(), 3);
+        run_until_idle(&s, &up);
+        assert_eq!(ex.uploads.load(Ordering::SeqCst), 3);
+        let history = s.status().history.len();
+
+        // Killed (reboot, empty battery): no exit code runs. Everything needed is on disk already.
+        let s = restart(s, cfg.path(), data.path(), &[("tm-original", inst.path())]);
+        assert_eq!(s.scan_legacy(now_ms()), 0, "nothing is new after the restart");
+        run_until_idle(&s, &up);
+        assert_eq!(ex.uploads.load(Ordering::SeqCst), 3, "no upload burst");
+        assert_eq!(s.status().history.len(), history, "no new lines either");
+
+        // Either guard alone is enough: the saved watermark without the handled list ...
+        let mut c = load_config(&s.cfg_path);
+        let done = std::mem::take(&mut c.done);
+        save_config(&s.cfg_path, &c).unwrap();
+        let s = restart(s, cfg.path(), data.path(), &[("tm-original", inst.path())]);
+        assert_eq!(s.scan_legacy(now_ms()), 0);
+        // ... and the handled list without the watermark (a config of 0.5.6, which had none).
+        let mut c = load_config(&s.cfg_path);
+        c.games.get_mut("tm-original").unwrap().scanned = 0;
+        c.done = done;
+        save_config(&s.cfg_path, &c).unwrap();
+        let s = restart(s, cfg.path(), data.path(), &[("tm-original", inst.path())]);
+        s.scan_legacy(now_ms());
+        run_until_idle(&s, &up);
+        assert_eq!(ex.uploads.load(Ordering::SeqCst), 3);
+        assert!(s.inner.lock().unwrap().queue.jobs.is_empty());
+
+        // A replay written while TM Horizon was not running is new and goes up once.
+        std::thread::sleep(Duration::from_millis(700));
+        put_aged(&dirs[1].join("U4.Replay.Gbx"), &run("U4", 14_000), 2_100);
+        let s = restart(s, cfg.path(), data.path(), &[("tm-original", inst.path())]);
+        assert_eq!(s.scan_legacy(now_ms()), 1);
+        run_until_idle(&s, &up);
+        assert_eq!(ex.uploads.load(Ordering::SeqCst), 4);
+    }
+
+    #[test]
+    fn a_restart_does_not_repeat_skipped_forever_replays() {
+        let (cfg, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let s = Service::with_dirs(cfg.path(), data.path());
+        let (docs, dirs) = forever_docs(&s, false);
+        std::fs::write(dirs[0].join("Kunde_A.Replay.gbx"), run("UA", 21_000)).unwrap();
+        std::fs::write(dirs[1].join("B(00'30''00)_other.Replay.Gbx"), replay_sample_run("them", "them", "Stadium", "UB", 30_000)).unwrap();
+        s.scan_forever(docs.path(), now_ms() + 10_000);
+        s.scan_forever(docs.path(), now_ms() + 10_000);
+        let up = HttpUploader { port: fake_exchange(0).port, signed_in: AtomicBool::new(true) };
+        run_until_idle(&s, &up);
+        let before = s.status().history.clone();
+        assert_eq!(before.iter().filter(|h| h.result == "ok").count(), 1);
+        assert_eq!(before.iter().filter(|h| h.detail.contains("Not your replay")).count(), 1);
+        let s = restart(s, cfg.path(), data.path(), &[]);
+        assert_eq!(s.scan_forever(docs.path(), now_ms() + 10_000), 0);
+        assert_eq!(s.status().history.len(), before.len(), "the other player's replay is not noted again");
+    }
+
+    #[test]
+    fn a_crash_between_history_and_queue_file_does_not_upload_twice() {
+        let (cfg, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let s = Service::with_dirs(cfg.path(), data.path());
+        set_enabled(&s, "tm-sunrise", true, true).unwrap();
+        let bytes = run("US", 15_000);
+        {
+            let mut i = s.inner.lock().unwrap();
+            admit(&mut i, make_job("tm-sunrise", "sunrise.tm-exchange.com", "S.Replay.Gbx", "S".into(), None, "folder", bytes.clone(), ModRef::None), false, now_ms()).unwrap();
+            s.save(&i);
+            // The upload went through and the config with the handled replay was written; the queue file was not.
+            i.cfg.mark_done(&sha256(&bytes));
+            save_config(&s.cfg_path, &i.cfg).unwrap();
+        }
+        let s = restart(s, cfg.path(), data.path(), &[]);
+        assert!(s.inner.lock().unwrap().queue.jobs.is_empty(), "the saved job is recognised as handled");
+        // The same check right before an upload (a job queued while its other copy went out).
+        let ex = fake_exchange(0);
+        let up = HttpUploader { port: ex.port, signed_in: AtomicBool::new(true) };
+        {
+            let mut i = s.inner.lock().unwrap();
+            let j = make_job("tm-sunrise", "sunrise.tm-exchange.com", "T.Replay.Gbx", "T".into(), None, "mod", run("UT", 16_000), ModRef::Bridge { port: 27311, id: "m5".into(), told: false });
+            let sha = j.sha.clone();
+            admit(&mut i, j, false, 0).unwrap();
+            i.cfg.mark_done(&sha);
+        }
+        let tells = run_until_idle(&s, &up);
+        assert_eq!(ex.uploads.load(Ordering::SeqCst), 0);
+        assert_eq!(tells, vec![(27311, "m5".to_string(), false, "TM Horizon already has this replay".to_string())]);
+    }
+
+    #[test]
+    fn a_damaged_config_falls_back_to_the_last_good_save() {
+        let (cfg, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let s = Service::with_dirs(cfg.path(), data.path());
+        let (inst, dirs) = legacy_setup(&s, "tm-original");
+        std::fs::write(dirs[0].join("U1.Replay.Gbx"), run("U1", 11_000)).unwrap();
+        s.scan_legacy(now_ms() + 5_000);
+        run_until_idle(&s, &HttpUploader { port: fake_exchange(0).port, signed_in: AtomicBool::new(true) });
+        let good = load_config(&s.cfg_path);
+        assert!(good.games["tm-original"].scanned > 0 && !good.done.is_empty());
+        // The copy is one save behind (here: before the upload was noted), its watermark already covers the file.
+        // Power loss in the middle of a write: half a file.
+        let bytes = std::fs::read(&s.cfg_path).unwrap();
+        std::fs::write(&s.cfg_path, &bytes[..bytes.len() / 2]).unwrap();
+        assert_eq!(load_config_checked(&s.cfg_path).1, CfgState::Backup);
+        let s = restart(s, cfg.path(), data.path(), &[("tm-original", inst.path())]);
+        let c = s.inner.lock().unwrap().cfg.clone();
+        assert!(c.enabled("tm-original"), "the switch survives");
+        assert_eq!(c.games["tm-original"].since, good.games["tm-original"].since);
+        assert!(c.games["tm-original"].scanned > 0, "so does the watermark");
+        assert_eq!(s.scan_legacy(now_ms() + 5_000), 0);
+        assert_eq!(load_config_checked(&s.cfg_path).1, CfgState::Loaded, "repaired on disk");
+        // The file missing (the power went between the two renames of a save): the copy is used.
+        std::fs::remove_file(&s.cfg_path).unwrap();
+        assert_eq!(load_config_checked(&s.cfg_path).1, CfgState::Backup);
+    }
+
+    #[test]
+    fn a_damaged_config_without_a_good_copy_switches_everything_off() {
+        let (cfg, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let ex = fake_exchange(0);
+        let up = HttpUploader { port: ex.port, signed_in: AtomicBool::new(true) };
+        let s = Service::with_dirs(cfg.path(), data.path());
+        let (inst, dirs) = legacy_setup(&s, "tm-original");
+        for n in 0..3 {
+            std::fs::write(dirs[0].join(format!("old{n}.Replay.Gbx")), run(&format!("O{n}"), 10_000 + n)).unwrap();
+        }
+        // One of them was still waiting in the queue (signed out).
+        {
+            let mut i = s.inner.lock().unwrap();
+            admit(&mut i, make_job("tm-original", "original.tm-exchange.com", "old0.Replay.Gbx", "old0".into(), None, "folder", run("O0", 10_000), ModRef::None), false, now_ms()).unwrap();
+            s.save(&i);
+        }
+        // Both copies damaged: zeros (a disk that cached the write) and nothing readable.
+        for (p, b) in [(s.cfg_path.clone(), vec![0u8; 300]), (backup_path(&s.cfg_path), b"{\"games\":".to_vec())] {
+            std::fs::write(p, b).unwrap();
+        }
+        let s = restart(s, cfg.path(), data.path(), &[("tm-original", inst.path())]);
+        {
+            let i = s.inner.lock().unwrap();
+            assert!(!i.cfg.any_enabled(), "every switch off, never 'everything is new'");
+            assert!(i.queue.jobs.is_empty(), "the waiting job is dropped, not uploaded");
+            assert!(i.cfg.history.iter().any(|h| h.detail == DAMAGED));
+            assert!(i.cfg.history.iter().any(|h| h.detail == SWITCHED_OFF && h.map == "old0"), "{:?}", i.cfg.history);
+        }
+        let mut keep = s.cfg_path.as_os_str().to_owned();
+        keep.push(".damaged");
+        assert_eq!(std::fs::read(PathBuf::from(keep)).unwrap(), vec![0u8; 300], "the broken file is kept for a report");
+        assert_eq!(s.scan_legacy(now_ms() + 5_000), 0);
+        run_until_idle(&s, &up);
+        assert_eq!(ex.uploads.load(Ordering::SeqCst), 0);
+        // Turned on again: only replays from then on.
+        set_enabled(&s, "tm-original", true, true).unwrap();
+        assert_eq!(s.scan_legacy(now_ms() + 5_000), 0, "the old files stay old");
+        run_until_idle(&s, &up);
+        assert_eq!(ex.uploads.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn switching_off_stops_every_path_at_once() {
+        let ex = fake_exchange(0);
+        let up = HttpUploader { port: ex.port, signed_in: AtomicBool::new(true) };
+        let (_t, s) = svc();
+        let (_inst, dirs) = legacy_setup(&s, "tm-original");
+        set_enabled(&s, "tmnf", true, true).unwrap();
+        // 1. Waiting jobs: dropped with a line, the mod's job is answered on its next offer.
+        std::fs::write(dirs[0].join("A.Replay.Gbx"), run("UA", 11_000)).unwrap();
+        assert_eq!(s.scan_legacy(now_ms() + 5_000), 1);
+        let mj = ModJob { id: "m7".into(), site: "tmnf".into(), map_name: "M".into(), file_name: "M.Replay.Gbx".into(), time_ms: 17_000, verified: true, ..Default::default() };
+        assert!(take_mod_job(&s, 27311, mj.clone(), Ok(run("UM", 17_000))).is_none());
+        set_enabled(&s, "tm-original", false, false).unwrap();
+        set_enabled(&s, "tmnf", false, false).unwrap();
+        {
+            let i = s.inner.lock().unwrap();
+            assert!(i.queue.jobs.is_empty());
+            assert_eq!(i.cfg.history.iter().filter(|h| h.detail == SWITCHED_OFF).count(), 2);
+            assert!(!i.pulled.contains("m7"));
+        }
+        let tell = take_mod_job(&s, 27311, mj, Ok(run("UM", 17_000))).unwrap();
+        assert!(!tell.2 && tell.3.contains("off in TM Horizon"), "{tell:?}");
+        // 2. Automatic sources queue nothing; "Upload replay..." by hand still works.
+        std::fs::write(dirs[0].join("B.Replay.Gbx"), run("UB", 12_000)).unwrap();
+        assert_eq!(s.scan_legacy(now_ms() + 5_000), 0);
+        assert_eq!(s.enqueue_bytes("tm-original", "B.Replay.Gbx", run("UB", 12_000), "folder", None), Err(SWITCHED_OFF.into()));
+        assert_eq!(s.enqueue_bytes("tm-original", "B.Replay.Gbx", run("UB", 12_000), "host", None), Err(SWITCHED_OFF.into()));
+        run_until_idle(&s, &up);
+        assert_eq!(ex.uploads.load(Ordering::SeqCst), 0);
+        assert!(s.enqueue_bytes("tm-original", "B.Replay.Gbx", run("UB", 12_000), "manual", None).is_ok());
+        run_until_idle(&s, &up);
+        assert_eq!(ex.uploads.load(Ordering::SeqCst), 1, "the manual upload");
+        // 3. A job that got into the queue anyway (the switch went off while a scan or TMX lookup ran, without
+        //    the switch-off clean-up) is dropped right before its upload, and the mod hears why.
+        set_enabled(&s, "tmnf", true, true).unwrap();
+        {
+            let mut i = s.inner.lock().unwrap();
+            admit(&mut i, make_job("tmnf", "tmnf.exchange", "R.Replay.Gbx", "R".into(), None, "mod", run("UR", 18_000), ModRef::Bridge { port: 27311, id: "m8".into(), told: false }), false, 0).unwrap();
+            i.cfg.games.get_mut("tmnf").unwrap().enabled = false;
+        }
+        let tells = run_until_idle(&s, &up);
+        assert_eq!(ex.uploads.load(Ordering::SeqCst), 1);
+        assert_eq!(tells.len(), 1);
+        assert!(tells[0].3.contains("off in TM Horizon"));
+        // 4. Saved jobs of a game that is off at the next start are dropped, not uploaded.
+        let (cfg, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let s = Service::with_dirs(cfg.path(), data.path());
+        set_enabled(&s, "tm-sunrise", true, true).unwrap();
+        {
+            let mut i = s.inner.lock().unwrap();
+            admit(&mut i, make_job("tm-sunrise", "sunrise.tm-exchange.com", "Q.Replay.Gbx", "Q".into(), None, "folder", run("UQ", 19_000), ModRef::None), false, now_ms()).unwrap();
+            s.save(&i);
+            i.cfg.games.get_mut("tm-sunrise").unwrap().enabled = false;
+            save_config(&s.cfg_path, &i.cfg).unwrap();
+        }
+        let s = restart(s, cfg.path(), data.path(), &[]);
+        assert!(s.inner.lock().unwrap().queue.jobs.is_empty());
+        run_until_idle(&s, &up);
+        assert_eq!(ex.uploads.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_switched_off_forever_game_gets_nothing_from_the_other() {
+        // TMNF off, TMUF on: TMNF's Stadium replays are not sent to TMUF-X instead ...
+        let (_t, s) = svc();
+        let (docs, dirs) = forever_docs(&s, true);
+        set_enabled(&s, "tmnf", false, false).unwrap();
+        std::fs::write(dirs[0].join("Kunde_Stad.Replay.gbx"), replay_sample_run("me", "me", "Stadium", "UIDT", 41_000)).unwrap();
+        std::fs::write(dirs[0].join("Kunde_Snow.Replay.gbx"), replay_sample_run("me", "me", "Snow", "UIDS", 40_000)).unwrap();
+        assert_eq!(s.scan_forever(docs.path(), now_ms() + 10_000), 1);
+        {
+            let i = s.inner.lock().unwrap();
+            assert_eq!(i.queue.jobs[0].game, "tmuf");
+            assert!(i.cfg.history.iter().any(|h| h.detail.contains("TMNF upload is off")));
+        }
+        // ... and a TMUF replay whose track is not on TMUF-X does not get the second try on TMNF-X.
+        let up = SiteUploader { has_track: vec!["tmnf.exchange"], asked: Mutex::new(vec![]) };
+        run_until_idle(&s, &up);
+        assert_eq!(*up.asked.lock().unwrap(), vec!["tmuf.exchange"]);
+        assert_eq!(s.status().history[0].result, "refused");
+        // TMNF never switched on (a TMUF-only player): the second try stays.
+        let (_t2, s2) = svc();
+        set_enabled(&s2, "tmuf", true, true).unwrap();
+        {
+            let mut i = s2.inner.lock().unwrap();
+            admit(&mut i, make_job("tmuf", "tmuf.exchange", "N.Replay.Gbx", "N".into(), None, "folder", run("UN", 42_000), ModRef::None), false, 0).unwrap();
+        }
+        let up = SiteUploader { has_track: vec!["tmnf.exchange"], asked: Mutex::new(vec![]) };
+        run_until_idle(&s2, &up);
+        assert_eq!(*up.asked.lock().unwrap(), vec!["tmuf.exchange", "tmnf.exchange"]);
+        assert_eq!(s2.status().history[0].result, "ok");
+    }
+
+    #[test]
+    fn the_handover_says_which_games_are_on_also_when_none_is() {
+        let mut c = Config::default();
+        let v: serde_json::Value = serde_json::from_str(&handover_of(&c)).unwrap();
+        assert_eq!((v["app"].as_str(), v["uploading"].as_bool(), v["sites"].as_array().map(|a| a.len())), (Some("tm-horizon"), Some(false), Some(0)));
+        c.games.insert("tm-original".into(), GameCfg { enabled: true, since: 1, scanned: 0 });
+        c.games.insert("tmnf".into(), GameCfg { enabled: false, since: 1, scanned: 0 });
+        c.add_history(HistoryEntry { at: 1, game: "tm-original".into(), site: "original.tm-exchange.com".into(), map: "A".into(), time_ms: None, source: "folder".into(), result: "ok".into(), detail: "Uploaded".into(), link: None });
+        let v: serde_json::Value = serde_json::from_str(&handover_of(&c)).unwrap();
+        assert_eq!(v["uploading"], true);
+        assert_eq!(v["sites"], serde_json::json!(["original.tm-exchange.com"]));
+        assert_eq!(v["last"]["map"], "A");
+        c.games.get_mut("tm-original").unwrap().enabled = false;
+        let v: serde_json::Value = serde_json::from_str(&handover_of(&c)).unwrap();
+        assert!(v["last"].is_null(), "nothing about uploads while every switch is off");
+    }
+
+    // ------------------------------------------------------------ release check 2026-12-09: switch, crash, notices
+
+    /// An exchange without network: takes a replay once, refuses the same run again like TMX does ("not faster
+    /// than your current record"), counts every request per replay hash. Nothing leaves the PC.
+    #[derive(Default)]
+    struct MemExchange {
+        sent: Mutex<Vec<String>>,
+    }
+    impl MemExchange {
+        fn sends_of(&self, bytes: &[u8]) -> usize {
+            let sha = sha256(bytes);
+            self.sent.lock().unwrap().iter().filter(|s| **s == sha).count()
+        }
+        fn total(&self) -> usize {
+            self.sent.lock().unwrap().len()
+        }
+    }
+    impl Uploader for MemExchange {
+        fn check(&self, _host: &str) -> Result<Raw, String> {
+            Ok(Raw { stage: "token".into(), status: Some(200), ..Default::default() })
+        }
+        fn upload(&self, _host: &str, _name: &str, bytes: &[u8]) -> Result<Raw, String> {
+            let sha = sha256(bytes);
+            let mut sent = self.sent.lock().unwrap();
+            let again = sent.contains(&sha);
+            sent.push(sha);
+            if again {
+                return Ok(Raw { stage: "upload".into(), status: Some(400), detail: Some("Your replay is not faster than your current record.".into()), ..Default::default() });
+            }
+            Ok(Raw { stage: "upload".into(), status: Some(200), ok: true, track_id: Some(1), track_name: Some("T".into()), ..Default::default() })
+        }
+    }
+
+    /// The exchange stores the upload, then the launcher is killed before step() writes anything (Task Manager,
+    /// in the moment between TMX's answer and the save).
+    struct KilledAfterTmxTookIt<'a>(&'a MemExchange);
+    impl Uploader for KilledAfterTmxTookIt<'_> {
+        fn check(&self, h: &str) -> Result<Raw, String> {
+            self.0.check(h)
+        }
+        fn upload(&self, h: &str, n: &str, b: &[u8]) -> Result<Raw, String> {
+            let _ = self.0.upload(h, n, b);
+            panic!("launcher killed right after TMX took the replay");
+        }
+    }
+
+    /// How the in-game TMX Upload module (horizon-host plugins/tmx-upload/tmx_upload.cpp, askHorizon) asks and reads
+    /// the answer: the same request bytes, all whitespace dropped, its exchange searched in the "sites" list.
+    /// None: nothing answers like TM Horizon (the module then keeps its old behaviour).
+    fn module_reads_switch(port: u16, exchange: &str) -> Option<bool> {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).ok()?;
+        s.set_read_timeout(Some(Duration::from_secs(1))).ok()?;
+        let req = format!("GET /v1/uploader HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: horizon-tmx-upload\r\nConnection: close\r\n\r\n");
+        s.write_all(req.as_bytes()).ok()?;
+        let mut answer = vec![];
+        let _ = s.read_to_end(&mut answer);
+        let c: String = String::from_utf8_lossy(&answer).chars().filter(|ch| !matches!(ch, ' ' | '\t' | '\r' | '\n')).collect();
+        if !c.starts_with("HTTP/1.1200") || !c.contains("\"app\":\"tm-horizon\"") {
+            return None;
+        }
+        let Some(at) = c.find("\"sites\":[") else { return Some(false) };
+        let end = at + c[at..].find(']')?;
+        Some(c[at..end].contains(&format!("\"{exchange}\"")))
+    }
+
+    #[test]
+    fn e5_a_switch_off_is_in_the_next_answer_and_nothing_of_that_game_goes_up() {
+        let t = tempfile::tempdir().unwrap();
+        let s = Arc::new(Service::new(t.path()));
+        let (inst, dirs) = legacy_setup(&s, "tm-original");
+        set_enabled(&s, "tm-sunrise", true, true).unwrap();
+        // The real endpoint on a free port (the running TM Horizon holds 27321).
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let s2 = s.clone();
+        let _h = Handover::start(&[port], Arc::new(move || handover_of(&s2.inner.lock().unwrap().cfg))).unwrap();
+        assert_eq!(module_reads_switch(port, "original.tm-exchange.com"), Some(true));
+        assert_eq!(module_reads_switch(port, "sunrise.tm-exchange.com"), Some(true));
+        assert_eq!(module_reads_switch(port, "nations.tm-exchange.com"), Some(false), "ESWC never switched on");
+        // Original running, switched off in the launcher (the module sends site code "tmo").
+        let mj = ModJob { id: "1-abc".into(), site: "tmo".into(), map_name: "E5".into(), file_name: "E5.Replay.Gbx".into(), time_ms: 31_000, verified: true, ..Default::default() };
+        assert!(take_mod_job(&s, 27311, mj.clone(), Ok(run("UE5", 31_000))).is_none(), "on: the module's replay is queued");
+        set_enabled(&s, "tm-original", false, false).unwrap();
+        let t0 = std::time::Instant::now();
+        assert_eq!(module_reads_switch(port, "original.tm-exchange.com"), Some(false), "the very next look says off");
+        assert!(t0.elapsed() < Duration::from_secs(1), "the launcher adds no delay; the module's 5 s poll is the only one");
+        assert_eq!(module_reads_switch(port, "sunrise.tm-exchange.com"), Some(true), "only that game");
+        // A finish after the switch-off: the module's offer (it may not have looked yet), the autosave in the folder,
+        // the host log line: nothing is queued, nothing goes up.
+        std::fs::write(dirs[0].join("E5b.Replay.Gbx"), run("UE5B", 32_000)).unwrap();
+        let logs = inst.path().join("horizon").join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("host.log"), format!("event: replay saved by eswc-autosave: {}\n", dirs[0].join("E5b.Replay.Gbx").display())).unwrap();
+        let tell = take_mod_job(&s, 27311, mj, Ok(run("UE5", 31_000))).expect("the module hears why");
+        assert!(!tell.2 && tell.3.contains("off in TM Horizon"), "{tell:?}");
+        let mj2 = ModJob { id: "2-abc".into(), site: "tmo".into(), map_name: "E5b".into(), file_name: "E5b.Replay.Gbx".into(), time_ms: 32_000, verified: true, ..Default::default() };
+        assert!(take_mod_job(&s, 27311, mj2, Ok(run("UE5B", 32_000))).is_some_and(|t| t.3.contains("off in TM Horizon")));
+        assert_eq!(s.scan_legacy(now_ms() + 5_000), 0);
+        let ex = MemExchange::default();
+        run_until_idle(&s, &ex);
+        assert_eq!(ex.total(), 0, "nothing of a switched-off game goes up");
+        // Every switch off: the endpoint still answers (off), it does not go silent (silent = "unknown" in the module).
+        set_enabled(&s, "tm-sunrise", false, false).unwrap();
+        assert_eq!(module_reads_switch(port, "sunrise.tm-exchange.com"), Some(false));
+    }
+
+    #[test]
+    fn e6_a_kill_between_tmx_and_the_save_sends_only_the_replay_in_flight_once_more() {
+        let (cfg, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let s = Service::with_dirs(cfg.path(), data.path());
+        let (inst, dirs) = legacy_setup(&s, "tm-original");
+        let runs: Vec<Vec<u8>> = (0..3).map(|n| run(&format!("K{n}"), 20_000 + n)).collect();
+        for (n, b) in runs.iter().enumerate() {
+            put_aged(&dirs[0].join(format!("K{n}.Replay.Gbx")), b, 10_000);
+        }
+        assert_eq!(s.scan_legacy(now_ms()), 3);
+        let ex = MemExchange::default();
+        // The first upload: TMX stores it, the process dies before anything is written.
+        let killed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| step(&s, &KilledAfterTmxTookIt(&ex))));
+        assert!(killed.is_err());
+        assert_eq!(ex.total(), 1);
+        let first = s.inner.lock().unwrap().queue.jobs.iter().find(|j| j.state == "uploading").map(|j| j.sha.clone()).unwrap();
+        // Restart: the saved queue still holds that job (nothing marked it handled), so it goes once more.
+        let s = restart(s, cfg.path(), data.path(), &[("tm-original", inst.path())]);
+        assert_eq!(s.scan_legacy(now_ms()), 0, "the folder adds nothing: all three are in the saved queue");
+        run_until_idle(&s, &ex);
+        for b in &runs {
+            let n = ex.sends_of(b);
+            if sha256(b) == first {
+                assert_eq!(n, 2, "the replay in flight at the kill is sent a second time");
+            } else {
+                assert_eq!(n, 1, "the others once");
+            }
+        }
+        let hist = s.status().history;
+        // TMX took K0 before the kill, so the launcher's history has its refused second copy, not an "ok".
+        assert_eq!(hist.iter().filter(|h| h.result == "ok").count(), 2);
+        assert_eq!(hist.iter().filter(|h| h.result == "refused" && h.detail.contains("not faster")).count(), 1, "TMX refuses the second copy");
+        // Nothing after that: a second kill and restart sends nothing.
+        let s = restart(s, cfg.path(), data.path(), &[("tm-original", inst.path())]);
+        assert_eq!(s.scan_legacy(now_ms()), 0);
+        run_until_idle(&s, &ex);
+        assert_eq!(ex.total(), 4);
+
+        // The save itself belongs to the window until tmx-upload.json is renamed into place: a kill after the old file
+        // became .bak and before the new one is there leaves the copy from before the upload (and the old queue file).
+        let bytes = run("K9", 29_000);
+        put_aged(&dirs[1].join("K9.Replay.Gbx"), &bytes, 1_000);
+        std::thread::sleep(Duration::from_millis(1_200));
+        assert_eq!(s.scan_legacy(now_ms()), 1);
+        let queue_before = std::fs::read(&s.queue_path).unwrap();
+        run_until_idle(&s, &ex);
+        assert_eq!(ex.sends_of(&bytes), 1);
+        std::fs::remove_file(&s.cfg_path).unwrap();
+        std::fs::write(&s.queue_path, &queue_before).unwrap();
+        // (the queue save that removed the replay copy from the cache comes after the config save: still there)
+        std::fs::write(s.cache_dir.join(format!("{}.Replay.Gbx", sha256(&bytes))), &bytes).unwrap();
+        let s = restart(s, cfg.path(), data.path(), &[("tm-original", inst.path())]);
+        run_until_idle(&s, &ex);
+        assert_eq!(ex.sends_of(&bytes), 2, "one save behind: sent once more, refused by TMX");
+
+        // A kill after the save (the mod's /v1/result not sent yet): its re-offer is answered, nothing is sent.
+        set_enabled(&s, "tmnf", true, true).unwrap();
+        let mb = run("KM", 33_000);
+        let mj = ModJob { id: "m1".into(), site: "tmnf".into(), map_name: "KM".into(), file_name: "KM.Replay.Gbx".into(), time_ms: 33_000, verified: true, ..Default::default() };
+        assert!(take_mod_job(&s, 27311, mj.clone(), Ok(mb.clone())).is_none());
+        let (did, tell) = step(&s, &ex);
+        assert!(did && tell.is_some());
+        let s = restart(s, cfg.path(), data.path(), &[("tm-original", inst.path())]);
+        let again = take_mod_job(&s, 27311, mj, Ok(mb.clone())).expect("answered at once");
+        assert_eq!(again.3, "TM Horizon already has this replay");
+        run_until_idle(&s, &ex);
+        assert_eq!(ex.sends_of(&mb), 1);
+    }
+
+    #[test]
+    fn e7_an_upload_notice_reaches_only_the_game_the_replay_came_from() {
+        use crate::clientbridge as cb;
+        struct Offline;
+        impl cb::Tmx for Offline {
+            fn get_json(&self, _url: &str) -> Result<serde_json::Value, String> {
+                Err("offline".into())
+            }
+            fn get_bytes(&self, _url: &str, _max: u64) -> Result<Vec<u8>, String> {
+                Err("offline".into())
+            }
+        }
+        let b = Arc::new(cb::Bridge::new(None, Box::new(Offline), "test"));
+        cb::set_global(b.clone());
+        let ask = |method: &str, target: &str, key: &str, body: &str| {
+            let raw = format!("{method} {target} HTTP/1.1\r\nHost: 127.0.0.1:27331\r\nX-Horizon-Key: {key}\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+            serde_json::from_slice::<serde_json::Value>(&b.answer(&cb::parse_request(raw.as_bytes()).unwrap()).body).unwrap()
+        };
+        // Each running game's host pairs with its site code (horizon-host src/host/bridge.cpp: siteCode of the game
+        // bit; TMLoader's TmForever counts as "tmnf", United's own exe as "tmuf").
+        let games = ["tmn", "tms", "tmo", "tmnf", "tmuf"];
+        let mut keys = vec![];
+        for (n, g) in games.iter().enumerate() {
+            let body = format!(r#"{{"client":"horizon-host","game":"{g}","gameName":"{g}","instance":"e7e7e7e7e7e7e70{n}"}}"#);
+            ask("POST", "/v1/client/pair", "", &body);
+            assert!(b.answer_ask(&format!("e7e7e7e7e7e7e70{n}"), true));
+            let key = ask("POST", "/v1/client/pair", "", &body)["key"].as_str().unwrap().to_string();
+            let last = ask("GET", "/v1/client/events", &key, "")["last"].as_u64().unwrap();
+            keys.push((key, last));
+        }
+        // What each game is shown of this test's uploads (other tests may notify too: only the E7 maps count).
+        let mut seen = |n: usize| -> Vec<String> {
+            let (key, last) = keys[n].clone();
+            let v = ask("GET", &format!("/v1/client/events?since={last}&wait=0"), &key, "");
+            keys[n].1 = v["last"].as_u64().unwrap();
+            v["events"].as_array().unwrap().iter().filter(|e| e["kind"] == "upload").map(|e| e["text"].as_str().unwrap().to_string()).filter(|t| t.starts_with("E7-")).collect()
+        };
+        let (_t, s) = svc();
+        for g in ["tm-sunrise", "tmn-eswc", "tmuf"] {
+            set_enabled(&s, g, true, true).unwrap();
+        }
+        let up = SiteUploader { has_track: vec!["sunrise.tm-exchange.com", "tmuf.exchange"], asked: Mutex::new(vec![]) };
+        let mut expect = |game: &str, site: &str, map: &str, uid: &str, shown_in: &[&str]| {
+            {
+                let mut i = s.inner.lock().unwrap();
+                admit(&mut i, make_job(game, site, "x.Replay.Gbx", map.into(), None, "folder", run(uid, 40_000), ModRef::None), false, 0).unwrap();
+            }
+            run_until_idle(&s, &up);
+            for (n, g) in games.iter().enumerate() {
+                let got = seen(n);
+                if shown_in.contains(g) {
+                    assert_eq!(got.len(), 1, "{map} once in {g}: {got:?}");
+                    assert!(got[0].starts_with(map));
+                } else {
+                    assert!(got.is_empty(), "{map} must not show in {g}: {got:?}");
+                }
+            }
+        };
+        expect("tm-sunrise", "sunrise.tm-exchange.com", "E7-Sunrise", "U71", &["tms"]);
+        // "Upload failed" (TMX refused it) too, only in ESWC
+        expect("tmn-eswc", "nations.tm-exchange.com", "E7-ESWC", "U72", &["tmn"]);
+        // Forever: TMNF and TMUF share the replay folder, the job's game names the exchange, not the exe that drove
+        // it: both Forever games, none of the others.
+        expect("tmuf", "tmuf.exchange", "E7-Forever", "U73", &["tmnf", "tmuf"]);
+        // A skipped replay (switched off) shows nowhere.
+        {
+            let mut i = s.inner.lock().unwrap();
+            admit(&mut i, make_job("tm-sunrise", "sunrise.tm-exchange.com", "x.Replay.Gbx", "E7-Off".into(), None, "folder", run("U74", 40_000), ModRef::None), false, 0).unwrap();
+            i.cfg.games.get_mut("tm-sunrise").unwrap().enabled = false;
+        }
+        run_until_idle(&s, &up);
+        for n in 0..games.len() {
+            assert!(seen(n).is_empty());
+        }
     }
 }

@@ -92,6 +92,9 @@ fn target(dir: &Path, name: &str) -> Result<PathBuf, String> {
     if !dir.join("TmNationsESWC.exe").is_file() {
         return Err("Not an ESWC folder (TmNationsESWC.exe missing)".into());
     }
+    if fsx::starforce_dir(dir) {
+        return Err(fsx::STARFORCE_MSG.into());
+    }
     if name.contains(['/', '\\', ':']) || !SPECS.iter().any(|s| s.files.contains(&name)) {
         return Err(format!("not a mod file: {name}"));
     }
@@ -176,6 +179,8 @@ pub fn restore(dir: &Path, root: &Path, id: &str) -> Result<String, String> {
         return Err("bad backup id".into());
     }
     let b = list_backups(root).into_iter().find(|b| b.id == id).ok_or("backup not found")?;
+    target(dir, SPECS[0].files[0])?;
+    crate::elevate::refuse_admin_folder(dir)?;
     let names: Vec<&str> = b.files.iter().map(String::as_str).collect();
     backup(dir, root, &names, "before restore")?;
     for n in &names {
@@ -275,6 +280,7 @@ pub fn prepare(dir: &Path, backup_root: &Path, id: &str) -> Result<Plan, String>
     let s = spec(id).ok_or("unknown mod")?;
     horizon_guard(dir, &s)?;
     target(dir, s.files[0])?; // folder checks before any download
+    crate::elevate::refuse_admin_folder(dir)?;
     let (version, files) = fetch_release(&s)?;
     let (plan, conflicts) = plan_files(dir, &s, &files);
     let installed = proxymods::scan_dir(dir).mods.into_iter().find(|m| m.id == s.id).map(|m| m.version.unwrap_or_else(|| "?".into()));
@@ -286,6 +292,8 @@ pub fn prepare(dir: &Path, backup_root: &Path, id: &str) -> Result<Plan, String>
 pub fn apply(dir: &Path, backup_root: &Path, id: &str) -> Result<String, String> {
     let s = spec(id).ok_or("unknown mod")?;
     let (version, files) = staged().lock().unwrap().remove(s.id).ok_or("Nothing prepared; open the dialog again")?;
+    target(dir, s.files[0])?;
+    crate::elevate::refuse_admin_folder(dir)?;
     let (plan, _) = plan_files(dir, &s, &files);
     let replaced: Vec<&str> = plan.iter().filter(|p| p.action == "replace").map(|p| p.name.as_str()).collect();
     let b = backup(dir, backup_root, &replaced, &format!("before {} {}", s.id, version))?;
@@ -336,6 +344,8 @@ fn horizon_guard(dir: &Path, s: &Spec) -> Result<(), String> {
 pub fn remove(dir: &Path, backup_root: &Path, id: &str) -> Result<String, String> {
     let s = spec(id).ok_or("unknown mod")?;
     horizon_guard(dir, &s)?;
+    target(dir, s.files[0])?;
+    crate::elevate::refuse_admin_folder(dir)?;
     let b = backup(dir, backup_root, s.files, &format!("before removing {}", s.id))?;
     for f in s.files {
         remove_file(dir, f)?;
@@ -404,7 +414,17 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_starforce_copy_anywhere() {
+        let (game, _) = sandbox("sfpe");
+        assert!(target(&game, "d3d9.dll").is_ok());
+        std::fs::write(game.join("TmNationsESWC.exe"), crate::fsx::test_pe(&crate::fsx::SF_SECTIONS)).unwrap();
+        assert_eq!(target(&game, "d3d9.dll").unwrap_err(), crate::fsx::STARFORCE_MSG);
+        let _ = std::fs::remove_dir_all(game.parent().unwrap());
+    }
+
+    #[test]
     fn refuses_other_folders_and_files() {
+        let _g = crate::fsx::test_protect(&[], vec![]); // the real ESWC folder counts as StarForce here
         let (game, _) = sandbox("refuse");
         assert!(target(&game, "tmn.exe").is_err(), "only mod files");
         assert!(target(&game, "..\\x.dll").is_err());

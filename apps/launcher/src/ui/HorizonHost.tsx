@@ -285,7 +285,7 @@ export function HorizonLegacyCard({ g }: { g: GameView }) {
     h.status(g.id, dir).then(setSt).catch((e) => { setSt(null); setError(String(e)); });
   }, [g.id, dir, n]);
   // The Home list of active mods shows what this card shows.
-  useEffect(() => { if (st) noteHorizonStatus(g.id, st); }, [g.id, st]);
+  useEffect(() => { if (st) noteHorizonStatus(st); }, [st]);
 
   if (!isNative || !h) return null;
   const where: HhWhere = { game: g.id, dir };

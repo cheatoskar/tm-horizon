@@ -19,6 +19,7 @@
   "rw.newFor": "Nowe dla {game}",
   "rw.updates": "Aktualizacje",
   "rw.updated": "{name} {v} w \"{profile}\"",
+  "rw.updatedAll": "Zaktualizowano {n} modów w \"{profile}\"",
   "home.noEventsAll": "Na razie brak wydarzeń.",
   "home.noServersAll": "Brak serwerów do pokazania.",
   "home.noCommunityAll": "Brak społeczności na liście."

@@ -6,6 +6,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Bot, Cpu, ExternalLink, FileCog, FileText, Film, FolderOpen, Globe, Loader2, MessageCircle, Play, Plus, Puzzle, Save, Timer } from 'lucide-react';
 import { backend, isNative, type TasInfo } from '../data/backend';
 import { go, useHubState } from '../state';
+import { existsName } from '../data/profileMode';
 import { PlayButton, ProfileSelect } from '../ui/common';
 import { useT } from '../i18n';
 
@@ -53,7 +54,8 @@ export function TasHome() {
   const open = async (key: string) => { const r = await backend.tas!.open(key); if (!r.ok) hub.toast(r); };
   const create = async () => {
     const r = await backend.profileCreate!(TAS_TEMPLATE.name, TAS_TEMPLATE.mods);
-    hub.toast(r);
+    const taken = existsName(r.message);
+    hub.toast(taken ? { ok: false, message: t('profiles.existsText', { name: taken }) } : r);
     if (r.ok && r.command) hub.selectProfile('forever', 'tml:' + r.command);
   };
   const folder = (key: (typeof FOLDERS)[number]) => info?.folders.find((f) => f.key === key);

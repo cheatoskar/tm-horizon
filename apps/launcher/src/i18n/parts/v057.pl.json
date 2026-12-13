@@ -1,0 +1,9 @@
+{
+  "profiles.tasOnly": "Tylko TAS",
+  "profiles.tasOnlyTip": "Ma TMInterface: uruchamia się w trybie TAS.",
+  "profiles.openTas": "Tryb TAS",
+  "profiles.selectIt": "Wybierz",
+  "profiles.existsTitle": "Profil istnieje",
+  "profiles.existsText": "Profil o nazwie \"{name}\" już istnieje. Użyj innej nazwy albo wybierz go.",
+  "homeGame.clientModules": "Moduły: {list}"
+}

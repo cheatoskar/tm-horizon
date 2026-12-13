@@ -430,7 +430,7 @@ export interface HhPlugin { id: string; name: string; description: string | null
 export interface HhExe { name: string; sha256: string; known: string | null }
 export interface HhStatus {
   game: string; dir: string; hostRoot: string; installed: string | null; loader: 'horizon' | 'missing' | 'other' | 'none'; loaderOwner: string | null;
-  exe: HhExe | null; source: HhSource; update: boolean; previous: HhBackup | null; previousOwner: string | null; chained: string | null; customPlugins: boolean; /** Client 0.3.0+: modules switch while the game runs. */ runtimeModules?: boolean; autosavePresent: boolean; autosaveMigrated: boolean;
+  exe: HhExe | null; source: HhSource; update: boolean; previous: HhBackup | null; previousOwner: string | null; chained: string | null; customPlugins: boolean; /** Client 0.3.0+: modules switch while the game runs. */ runtimeModules?: boolean; autosavePresent: boolean; autosaveMigrated: boolean; /** No install record, but our loader and host.dll are in the folder (the client runs). */ hostRunning?: boolean; hostVersion?: string | null;
   plugins: HhPlugin[]; backups: HhBackup[]; hasLog: boolean;
 }
 export interface HhPlanFile { path: string; action: 'new' | 'replace' | 'same' | 'keep' | 'chain' | 'chain-replace' }
