@@ -1,8 +1,8 @@
 {
-  "about": "Public builds of the launcher (TMHUB_PUBLIC_BUILD=1 or TMHUB_RELEASE_PREVIEW=1) apply this list to catalog.json. Rules from docs/legal/permissions.md, checked 2026-11-12 (GitHub licences via the GitHub API). hide: the entry is not shown at all. linkOnly: shown, but the launcher does not download the file itself (no installSpec); the player opens the author's page. noShowcase: the showcase page (third-party pictures without permission) is not used. installLicences: GitHub repositories the launcher may download release files from (OSI licence or my own), checked by check-release.mjs.",
+  "about": "Public builds of the launcher (TMHUB_PUBLIC_BUILD=1 or TMHUB_RELEASE_PREVIEW=1) apply this list to catalog.json. Rules from docs/legal/permissions.md, checked 2026-11-12 (GitHub licences via the GitHub API). hide: the entry is not shown at all. linkOnly: shown, but the launcher does not download the file itself (no installSpec); the player opens the author's page. noShowcase: the showcase page (third-party pictures without permission) is not used. installLicences: GitHub repositories the launcher may download release files from (OSI licence or my own). authorReleases: GitHub repositories without a licence whose authors publish the release files for players to install; the launcher downloads them from the author's release on the player's click and never mirrors them (decision 2026-12-17). Both are checked by check-release.mjs.",
   "checked": "2026-11-12",
   "hide": {
-    "mod-trackmania-hub": "StarForce bypass launcher: never listed",
+    "mod-trackmania-hub": "copy-protection workaround: removed from the catalog source for good, stays here so a re-import is hidden",
     "mod-simple-menu-enhance": "Discord attachment only, no licence",
     "mod-bay-buildings": "Discord attachment only, no licence",
     "mod-turbo2-blocks-eswc": "Discord attachment only, no licence",
@@ -21,18 +21,14 @@
     "mod-champion-mod": "Discord attachment only, no licence",
     "mod-medal-cars": "Google Drive share posted on Discord, no licence, no public page",
     "mod-old-in-one": "Yandex Disk share posted on Discord, no licence, no public page",
-    "mod-nf-to-mp3": "Google Drive share posted on Discord, no licence (the launcher downloaded it directly)",
-    "mod-trackmania-hub": "copy-protection workaround: removed from the catalog source for good, stays here so a re-import is hidden"
+    "mod-nf-to-mp3": "Google Drive share posted on Discord, no licence (the launcher downloaded it directly)"
   },
   "removed": [
     "mod-trackmania-hub"
   ],
   "linkOnly": {
     "mod-newsnowcar": "author's own site (unlimiter.net), no licence: the player downloads it there",
-    "mod-openal-3d-audio": "author's own site (files.3zet.net), no licence: the player downloads it there",
-    "tas-shweetz-nosepos": "GitHub repository without a licence: link only, the player downloads from the author",
-    "tas-shweetz-drawfuture": "GitHub repository without a licence: link only, the player downloads from the author",
-    "tas-shweetz-lowinputbf": "GitHub repository without a licence: link only, the player downloads from the author"
+    "mod-openal-3d-audio": "author's own site (files.3zet.net), no licence: the player downloads it there"
   },
   "noShowcase": {
     "mod-tmutp": "pictures from a repository whose licence GitHub cannot identify (NOASSERTION), no permission for the pictures"
@@ -45,5 +41,9 @@
     "cheatoskar/eswc-autosave": "MIT (own)",
     "cheatoskar/100-TMX-Bingo-Plugin": "MIT (own)",
     "cheatoskar/TMX-Downloader": "MIT (own)"
+  },
+  "authorReleases": {
+    "Timdz42/BlockMover": "no licence; posted by TIM_DZ in the modding Discord's mod-uploading channel with this GitHub link (2026-11-30)",
+    "Shweetz/TMInterfaceAngelScript": "no licence; TMInterface plugins the author publishes as release files"
   }
 }

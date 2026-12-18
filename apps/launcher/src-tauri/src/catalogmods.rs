@@ -246,7 +246,7 @@ fn resolve(d: &Download) -> Result<(String, String, String), String> {
             return Err("bad GitHub repo".into());
         }
         let rel = net::get_json(&format!("https://api.github.com/repos/{repo}/releases/latest"))?;
-        let tag = rel["tag_name"].as_str().unwrap_or("latest").trim_start_matches('v').to_string();
+        let tag = crate::updates::norm_version(rel["tag_name"].as_str().unwrap_or("latest"));
         let assets = rel["assets"].as_array().cloned().unwrap_or_default();
         let name_of = |a: &serde_json::Value| a["name"].as_str().unwrap_or("").to_string();
         let pick = match &d.asset {
@@ -527,7 +527,8 @@ fn apply_with(entry_id: &str, game: &str, data: &Path, elevated: Elevated, force
         kind: "catalog".into(),
         spec: s.spec.as_ref().and_then(|x| serde_json::to_value(x).ok()),
         // A loader (dinput8.dll) is never updated without a click.
-        auto_update: !s.dinput8 && crate::updates::default_auto(&s.source) && s.spec.as_ref().is_some_and(|x| x.download.asset.is_some()),
+        auto_update: !s.dinput8 && crate::updates::default_auto(&s.source, entry_id, s.spec.as_ref().is_some_and(|x| x.download.asset.is_some())),
+        auto_set: false,
         source: s.source.clone(),
         version: s.version.clone(),
         asset: s.asset.clone(),

@@ -1,0 +1,13 @@
+{
+  "gm.isDefaultTip": "Spielen oben startet schon diesen Ordner.",
+  "hh.progCheck": "Version wird geprüft…",
+  "hh.progDownload": "Lade {got} von {total} MB",
+  "hh.progDownloadNoTotal": "Lade {got} MB",
+  "hh.progInstall": "Installiere {v}…",
+  "hh.progDone": "Auf {v} aktualisiert",
+  "hh.progFailed": "Update fehlgeschlagen",
+  "hh.progFailedDownload": "Download fehlgeschlagen",
+  "hh.progRetry": "Nochmal",
+  "upd.modsAuto": "Mods automatisch updaten",
+  "upd.modsAutoNote": "TMLoader-Mods und Horizon Client, beim Start."
+}

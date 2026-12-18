@@ -103,10 +103,53 @@ One switch per game (Settings > TMX upload; the setup wizard only turns games on
   saved jobs of a game that is off at the next start are dropped. "Upload replay..." by hand is one explicit upload and
   works without the switch.
 - The in-game TMX Upload module (Horizon Client 0.4.3) reads the switch from the handover endpoint below and shows
-  "Uploader: off in TM Horizon"; it queues nothing then and offers TM Horizon nothing. Switching that module off does not
-  switch TM Horizon's upload off (TM Horizon finds the replays in the folder by itself); the module's page says so.
+  "Uploader: off in TM Horizon"; it queues nothing then and offers TM Horizon nothing.
+- **Switching the TMX Upload module off in the game switches TM Horizon's upload for that game off too** (0.5.8 with
+  TMX Upload 0.1.3, owner's decision 2026-12-17 after the tester report "toggled off, the feature is still on": before, the
+  module's switch only stopped the module and TM Horizon kept uploading the game's replays from the folder). See "Switched off
+  in the game" below.
 - The 100% TMX mod keeps its own switch and queue (its "Uploading your replay through the browser..." note comes from the
   mod); TM Horizon answers its jobs for a game that is off with "Auto-upload to <site> is off in TM Horizon".
+
+### Switched off in the game
+
+The module tells TM Horizon over the Horizon Client's **client bridge** (`clientbridge.rs`, 127.0.0.1:27331-27335): the host
+already holds a pairing key for it (`X-Horizon-Key`, 64 hex from the OS random source, handed out only after the player
+pressed Allow in TM Horizon). No new port, no new key, no new way in.
+
+```
+module switched off -> host bridge_request -> POST /v1/upload/switch {"site":"tmuf","on":false} + X-Horizon-Key
+                    <- {"ok":true,"changed":["tmuf","tmnf"],"uploading":false}
+```
+
+- **Who may send it**: only a paired game (401 without its key), only for its own game: the `site` must be the game the key
+  was paired for (TMNF and TMUF count as one, TMLoader's TmForever.exe pairs as `tmnf` in TMUF too), else 403. Host must be
+  127.0.0.1/localhost (DNS rebinding), and a request with an `Origin` header is refused (403): browsers send Origin with every
+  POST, the host never does. A page cannot add `X-Horizon-Key` without a CORS preflight, which TM Horizon never allows (no CORS
+  headers). POST only; GET has no effect (404). The key's rate limit applies.
+- **What it may change**: only the TMX upload switches of that game, nothing else (`tmxupload::switch_from_game`):
+  - `on:false`: every switch of the game that is on goes off, exactly like the player's own switch-off (waiting jobs dropped
+    with a line), and the game is marked `offByGame` in `tmx-upload.json`. Settings shows "Off in the game" under the switch.
+    TMUF switches TMNF off too while it is on: both share the replay folder and a Stadium run goes to tmnf.exchange while TMNF
+    is on, so TMUF off alone would still upload TMUF's Stadium runs. A TMNF that was never on stays untouched (never on is not
+    "switched off", the TMUF-only rule above keeps working). TMNF alone is enough for TMNF.
+  - `on:true` (the module switched on again, or the next start with the module on after it switched TM Horizon off): only
+    switches the game itself turned off come back on (`offByGame`), and only when the first-enable question was answered
+    once (`confirmed`). A switch the player turned off in TM Horizon, or one never turned on, stays off: the game cannot
+    switch uploading on by itself. Any switch in TM Horizon's settings clears `offByGame` (the player decided last). Back on,
+    only replays written from then on count, as with any switch-on.
+  - Why this rule for "on": "off means off" must not become "the game turns uploads on behind my back". Undoing its own
+    switch-off is what the player expects from the module's switch; anything more (turning on a game the player switched
+    off in TM Horizon, or never agreed to) would need the confirm dialog, which only TM Horizon shows. The module then shows
+    "Turn it on in TM Horizon" as before.
+- **Which TM Horizon understands it**: the handover answer has `"gameSwitch": 1` from 0.5.8. The module only sends to such a
+  TM Horizon; with an older one (0.5.7) it keeps the old note ("TM Horizon still uploads this game's new replays. Turn that
+  off in TM Horizon"). An older module (Horizon Client 0.4.3) never sends it; TM Horizon 0.5.8 works with it as 0.5.7 did.
+- **Did it arrive**: while the module is off the host drops the answers to its bridge requests, so the module watches the
+  handover answer instead (every 5 s): once its game is no longer listed it shows "Off in TM Horizon too.". Not paired or
+  TM Horizon not running: nothing is sent, it goes out once TM Horizon answers while the game still runs (at most three sends,
+  10 s apart). Switched off while TM Horizon was closed and the game closed before TM Horizon started: TM Horizon's switch
+  stays on (the module is not loaded at the next start, so it cannot send anything then).
 
 ## Queue survives a restart
 
@@ -132,7 +175,8 @@ TM Horizon serves `GET /v1/uploader` on the first free port of
 Loopback only, `Host` must be 127.0.0.1/localhost (a DNS-rebound page carries its own domain), no CORS
 header. From 0.5.7 the port stays open while TM Horizon runs, with every switch off it answers `"uploading": false`,
 `"sites": []` and no `last` (the in-game TMX Upload module reads its game's switch from `sites`). The extension treats
-`uploading: false` like no answer. Screenshot/test builds with `TMHUB_NO_BRIDGE=1` open no port. The extension's bridge probes these ports before it
+`uploading: false` like no answer. `"gameSwitch": 1` (0.5.8): this TM Horizon takes the game's switch-off over the client
+bridge (above). Screenshot/test builds with `TMHUB_NO_BRIDGE=1` open no port. The extension's bridge probes these ports before it
 talks to the mod: when TM Horizon answers `uploading:true` it does not pull jobs from the mod, and its
 /replayupload card says "Connected via TM Horizon". Without TM Horizon it works standalone as before. So
 exactly one of them pulls jobs and nothing is uploaded twice.
@@ -163,5 +207,7 @@ a fake mod bridge (pairing with Allow, 401 re-pair, jobs, results) and a fake ex
 503 then success, "not faster" refusal). Crash and switch-off tests (0.5.7): a restart after a kill uploads and notes
 nothing again (watermark and handled list each enough alone), a crash between history and queue file, a half-written and
 a zeroed config with and without a good `.bak`, every switch-off path (waiting jobs, mod job, folder/host/mod sources, a
-job that slipped in, saved jobs at start, TMNF off with TMUF on), the handover with every switch off. No test talks to a
-real exchange.
+job that slipped in, saved jobs at start, TMNF off with TMUF on), the handover with every switch off. Switched off in the
+game (0.5.8): `switch_from_game` (off with waiting job dropped, on only for its own off, a player's switch clears the mark,
+TMUF with and without TMNF, unknown codes, an old config file) and `POST /v1/upload/switch` on the client bridge (no or wrong
+key, rebound Host, GET, Origin, another game, bad body, not wired, a forgotten pairing). No test talks to a real exchange.

@@ -1,0 +1,13 @@
+{
+  "gm.isDefaultTip": "Jouer en haut lance déjà ce dossier.",
+  "hh.progCheck": "Vérification de la version…",
+  "hh.progDownload": "Téléchargement {got} sur {total} Mo",
+  "hh.progDownloadNoTotal": "Téléchargement {got} Mo",
+  "hh.progInstall": "Installation de {v}…",
+  "hh.progDone": "Mis à jour vers {v}",
+  "hh.progFailed": "Échec de la mise à jour",
+  "hh.progFailedDownload": "Échec du téléchargement",
+  "hh.progRetry": "Réessayer",
+  "upd.modsAuto": "Mettre à jour les mods",
+  "upd.modsAutoNote": "Mods TMLoader et Horizon Client, au démarrage."
+}

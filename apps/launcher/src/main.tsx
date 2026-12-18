@@ -29,7 +29,8 @@ import './styles-056-pages.css';
 import './styles-056-social.css';
 import './styles-checkbox.css';
 import './styles-controls.css'; // one control height per toolbar
-import './styles-rework.css'; // launcher rework r1 (section headings, settings rows, news, game page), last
+import './styles-rework.css'; // launcher rework r1 (section headings, settings rows, news, game page)
+import './styles-button.css'; // primary button and Play: outline, fill on hover; last
 import { backend } from './data/backend';
 import { HubProvider } from './state';
 import { I18nProvider, initLang, tr } from './i18n';

@@ -7,8 +7,15 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 /// Servers TM Horizon reads in addition to the ones in TMLoader's config.yaml (config.yaml is not
-/// changed). Always Official (BigBang1112) is published on its own TMLoader server, per its README.
-pub const EXTRA_SERVERS: [&str; 1] = ["https://bigbang1112.github.io/always-official/modloader/"];
+/// changed). Mods published on their authors' own TMLoader servers, per their READMEs.
+pub const EXTRA_SERVERS: [&str; 6] = [
+    "https://bigbang1112.github.io/always-official/modloader/",
+    "https://raw.githubusercontent.com/mediocre-q/Cinemania/master/modloader/",
+    "https://louish03.github.io/LouisMod/",
+    "https://twinkietweaks.github.io/modloader/",
+    "https://raw.githubusercontent.com/AroPix/TMFLiveReplay/master/modloader/",
+    "https://raw.githubusercontent.com/AroPix/ForeverRPC/master/modloader/",
+];
 
 /// config.yaml's servers (or the fallback list) plus `EXTRA_SERVERS`, without duplicates.
 pub fn with_extra(mut servers: Vec<String>) -> Vec<String> {
@@ -149,8 +156,8 @@ mod tests {
         assert!(raw.products["CoreMod"]["versions"]["1.0.12"]["download_link"].is_string());
         assert_eq!(raw.servers["CoreMod"], vec!["https://a/".to_string(), "https://b/".to_string()]);
         let s = with_extra(vec!["https://a/".into(), "https://bigbang1112.github.io/always-official/modloader".into()]);
-        assert_eq!(s.len(), 2, "no duplicate when config.yaml already lists it");
-        assert_eq!(with_extra(vec![]).len(), 1);
+        assert_eq!(s.len(), 1 + EXTRA_SERVERS.len(), "no duplicate when config.yaml already lists it");
+        assert_eq!(with_extra(vec![]).len(), EXTRA_SERVERS.len());
         let mut back = RawIndex::default();
         back.servers_from_index(&idx);
         assert_eq!(back.servers["CoreMod"], raw.servers["CoreMod"]);

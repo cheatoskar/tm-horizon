@@ -1,0 +1,13 @@
+{
+  "gm.isDefaultTip": "Play at the top already starts this folder.",
+  "hh.progCheck": "Checking version…",
+  "hh.progDownload": "Downloading {got} of {total} MB",
+  "hh.progDownloadNoTotal": "Downloading {got} MB",
+  "hh.progInstall": "Installing {v}…",
+  "hh.progDone": "Updated to {v}",
+  "hh.progFailed": "Update failed",
+  "hh.progFailedDownload": "Download failed",
+  "hh.progRetry": "Retry",
+  "upd.modsAuto": "Auto-update mods",
+  "upd.modsAutoNote": "TMLoader mods and Horizon Client, at start."
+}

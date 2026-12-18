@@ -112,6 +112,18 @@ impl AppState {
         pick_install(list, selected.as_deref()).cloned()
     }
 
+    /// [`Self::install`], also before this session's first scan finished: then from the last scan saved
+    /// on disk (`cache\snapshot.json`), the one the UI already shows while the new scan runs.
+    pub fn install_or_cached(&self, game: &str) -> Option<crate::scan::InstallInfo> {
+        if self.snapshot.lock().unwrap().is_some() {
+            return self.install(game);
+        }
+        let selected = self.settings.lock().unwrap().selected_install.get(game).cloned();
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(self.cache_dir.join("snapshot.json")).ok()?).ok()?;
+        // The saved scan may be old: only a folder that is still there counts.
+        cached_install(&v, game, selected.as_deref()).filter(|i| Path::new(&i.path).is_dir())
+    }
+
     pub fn backup_dir(&self) -> PathBuf {
         self.data_dir.join("backups").join(crate::fsx::stamp())
     }
@@ -120,6 +132,19 @@ impl AppState {
         let n = crate::fsx::norm(p);
         self.routed.lock().unwrap().iter().any(|r| crate::fsx::norm(r) == n)
     }
+}
+
+/// The install a game starts, from a saved snapshot (JSON as `cached_snapshot` returns it).
+pub fn cached_install(snapshot: &serde_json::Value, game: &str, selected: Option<&str>) -> Option<crate::scan::InstallInfo> {
+    let key = match game {
+        "tmnf" | "tmuf" => game,
+        "tmn-eswc" => "eswc",
+        "tm-original" => "original",
+        "tm-sunrise" => "sunrise",
+        _ => return None,
+    };
+    let list: Vec<crate::scan::InstallInfo> = serde_json::from_value(snapshot["games"][key]["installs"].clone()).ok()?;
+    pick_install(&list, selected).cloned()
 }
 
 /// The install a game starts: the one the player picked when it is still in the list, else the first.
@@ -135,6 +160,18 @@ mod tests {
 
     fn inst(p: &str) -> crate::scan::InstallInfo {
         crate::scan::InstallInfo { source: "x".into(), path: p.into(), exe: None, launcher: None, launch: None, modified: None, note: None, steam_app_id: None, rom: None, extra_args: vec![] }
+    }
+
+    #[test]
+    fn cached_snapshot_gives_the_install_before_the_first_scan() {
+        let v = serde_json::json!({ "games": { "tmuf": { "installs": [
+            { "source": "Installer", "path": "C:\\Games\\TMUF", "exe": null },
+            { "source": "Games folder", "path": "D:\\TMUF-test", "exe": null }
+        ] } } });
+        assert_eq!(cached_install(&v, "tmuf", None).map(|i| i.path).as_deref(), Some("C:\\Games\\TMUF"));
+        assert_eq!(cached_install(&v, "tmuf", Some("d:/tmuf-test")).map(|i| i.path).as_deref(), Some("D:\\TMUF-test"));
+        assert!(cached_install(&v, "tmnf", None).is_none());
+        assert!(cached_install(&serde_json::json!({}), "tmuf", None).is_none());
     }
 
     #[test]

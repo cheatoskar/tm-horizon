@@ -351,7 +351,8 @@ export function SuggestionsCard({ g, steamFixDone }: { g: GameView; steamFixDone
   const [sf, setSf] = useState<SteamFixStatus | null>(null);
   const hub = useHubState();
   // Already done (Highlands in the folder, Horizon Client on for this profile, Steam fix applied): not suggested again.
-  const [done, setDone] = useState<string[]>([]);
+  // null until the backend answered: nothing is offered before it is known what is done.
+  const [done, setDone] = useState<string[] | null>(isNative ? null : []);
   const profile = g.family === 'forever' ? tmlName(hub.profileFor(g.id)) : null;
   const steam = (g.id === 'tmnf' || g.id === 'tmuf') && isSteamPath(g.install?.path);
   useEffect(() => {
@@ -359,8 +360,8 @@ export function SuggestionsCard({ g, steamFixDone }: { g: GameView; steamFixDone
   }, [steam, g.id, steamFixDone]);
   useEffect(() => {
     if (isNative && g.installed) invoke<string[]>('suggestions_done', { game: g.id, profile }).then(setDone).catch(() => setDone([]));
-  }, [g.id, g.installed, profile, steamFixDone, hub.downloads.length]);
-  if (!g.installed) return null;
+  }, [g.id, g.installed, profile, steamFixDone, hub.downloads.length, hub.snapshot]);
+  if (!g.installed || !done) return null;
   const items: { id: SuggestionId; icon: JSX.Element; anchor?: string }[] = [];
   if (steam && !sf?.iniFixed) items.push({ id: 'steamfix', icon: <Wrench size={18} />, anchor: 'steam-fix' });
   if (g.id === 'tmuf') items.push({ id: 'highlands', icon: <Mountain size={18} /> });

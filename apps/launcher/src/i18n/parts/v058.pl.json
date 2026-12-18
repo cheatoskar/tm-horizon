@@ -1,0 +1,13 @@
+{
+  "gm.isDefaultTip": "Graj u góry już uruchamia ten folder.",
+  "hh.progCheck": "Sprawdzanie wersji…",
+  "hh.progDownload": "Pobieranie {got} z {total} MB",
+  "hh.progDownloadNoTotal": "Pobieranie {got} MB",
+  "hh.progInstall": "Instalowanie {v}…",
+  "hh.progDone": "Zaktualizowano do {v}",
+  "hh.progFailed": "Aktualizacja nieudana",
+  "hh.progFailedDownload": "Pobieranie nieudane",
+  "hh.progRetry": "Ponów",
+  "upd.modsAuto": "Auto-aktualizacja modów",
+  "upd.modsAutoNote": "Mody TMLoadera i Horizon Client, przy starcie."
+}

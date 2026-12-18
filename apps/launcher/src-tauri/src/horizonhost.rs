@@ -945,17 +945,25 @@ pub fn github_tml_listing_cached() -> Result<Package, String> {
 /// [`github_tml`] for the latest release (install and update only), kept for 10 minutes so the
 /// file list and the install that follows use one download.
 pub fn github_tml_cached() -> Result<TmlSource, String> {
+    github_tml_cached_with(&|u, max| crate::net::get_bytes(u, max))
+}
+
+/// [`github_tml_cached`] with its own download (the update passes one that reports progress). Only a
+/// good package is kept: after a failed download the next click tries again at once.
+pub fn github_tml_cached_with(fetch: &dyn Fn(&str, u64) -> Result<Vec<u8>, String>) -> Result<TmlSource, String> {
     use std::time::{Duration, Instant};
-    static CACHE: Mutex<Option<(Instant, Result<TmlSource, String>)>> = Mutex::new(None);
-    if let Some((at, r)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+    static CACHE: Mutex<Option<(Instant, TmlSource)>> = Mutex::new(None);
+    if let Some((at, s)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         if at.elapsed() < Duration::from_secs(600) {
-            return r.clone();
+            return Ok(s.clone());
         }
     }
     let r = github_latest_release()
         .map_err(|e| format!("Horizon Client release on github.com/{GITHUB_REPO}: {e}"))
-        .and_then(|rel| github_tml(&rel, &|u, max| crate::net::get_bytes(u, max)));
-    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), r.clone()));
+        .and_then(|rel| github_tml(&rel, fetch));
+    if let Ok(s) = &r {
+        *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), s.clone()));
+    }
     r
 }
 

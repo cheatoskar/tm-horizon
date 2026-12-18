@@ -97,6 +97,41 @@ pub fn get_bytes_ua(url: &str, max: u64, ua: &str) -> Result<Vec<u8>, String> {
     Ok(buf)
 }
 
+/// Like `get_bytes`, reporting (received, total) about every 256 KB and once at the end.
+pub fn get_bytes_progress(url: &str, max: u64, progress: &mut dyn FnMut(u64, Option<u64>)) -> Result<Vec<u8>, String> {
+    if !secure_url(url) {
+        return Err(format!("{url}: only https is allowed"));
+    }
+    let r = agent(120)?.get(url).call().map_err(|e| format!("{url}: {e}"))?;
+    check_final(url, &r)?;
+    let total: Option<u64> = r.header("content-length").and_then(|v| v.parse().ok());
+    if total.is_some_and(|t| t > max) {
+        return Err(format!("{url}: larger than {max} bytes"));
+    }
+    let mut rd = r.into_reader().take(max + 1);
+    let mut out = Vec::with_capacity(total.unwrap_or(0).min(max) as usize);
+    let mut buf = vec![0u8; 1 << 16];
+    let mut last = 0u64;
+    progress(0, total);
+    loop {
+        let n = rd.read(&mut buf).map_err(|e| format!("{url}: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        out.extend_from_slice(&buf[..n]);
+        let got = out.len() as u64;
+        if got > max {
+            return Err(format!("{url}: larger than {max} bytes"));
+        }
+        if got - last >= (256 << 10) {
+            progress(got, total);
+            last = got;
+        }
+    }
+    progress(out.len() as u64, total);
+    Ok(out)
+}
+
 /// GET with If-None-Match. Returns (status, body unless 304, new ETag, X-RateLimit-Remaining).
 pub fn get_json_etag(url: &str, etag: Option<&str>) -> Result<(u16, Option<serde_json::Value>, Option<String>, Option<i64>), String> {
     if !secure_url(url) {

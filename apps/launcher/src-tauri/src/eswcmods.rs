@@ -322,6 +322,7 @@ pub fn apply(dir: &Path, backup_root: &Path, id: &str) -> Result<String, String>
                 backup_id: b.clone(),
                 // ESWC Autosave changes dinput8.dll: never without the user's click.
                 auto_update: false,
+                auto_set: false,
             },
         );
     }

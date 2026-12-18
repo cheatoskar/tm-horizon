@@ -36,6 +36,10 @@ pub struct InstallRecord {
     #[serde(default)]
     pub backup_id: Option<String>,
     pub auto_update: bool,
+    /// The player flipped the auto-update switch (since 0.5.8). Records without it hold the default of
+    /// the version that installed them, so a later change of the default can tell the two apart.
+    #[serde(default)]
+    pub auto_set: bool,
 }
 
 fn manifest(data: &Path) -> PathBuf {
@@ -58,6 +62,7 @@ pub fn record(data: &Path, mut rec: InstallRecord) -> Result<(), String> {
     let mut l = list(data);
     if let Some(old) = l.iter().find(|r| r.entry_id == rec.entry_id && r.game == rec.game) {
         rec.auto_update = old.auto_update;
+        rec.auto_set = old.auto_set;
     }
     l.retain(|r| !(r.entry_id == rec.entry_id && r.game == rec.game));
     l.push(rec);
@@ -74,17 +79,21 @@ pub fn set_auto(data: &Path, entry_id: &str, game: &str, on: bool) -> Result<(),
     let mut l = list(data);
     let r = l.iter_mut().find(|r| r.entry_id == entry_id && r.game == game).ok_or("not installed by TM Horizon")?;
     r.auto_update = on;
+    r.auto_set = true;
     save(data, &l)
 }
 
-/// Default for the auto-update switch: on for GitHub releases picked by an asset pattern, off for
-/// everything else (plain file mods from a link).
-pub fn default_auto(source: &str) -> bool {
-    source.starts_with("github:")
+/// Default for the auto-update switch of a new install: on for everything TM Horizon can update by
+/// itself (a GitHub release picked by an asset pattern, a project of the hub index), off for a fixed
+/// download link, which has no newer version to look for. Loaders (dinput8.dll) never update without a
+/// click; the caller checks that. Until 0.5.7 only the GitHub case was on: existing records keep their
+/// switch, because they cannot tell the old default from a switch the player turned off.
+pub fn default_auto(source: &str, entry_id: &str, asset_pattern: bool) -> bool {
+    (source.starts_with("github:") && asset_pattern) || entry_id.starts_with("hub-")
 }
 
 pub fn norm_version(v: &str) -> String {
-    v.trim().trim_start_matches(['v', 'V']).to_string()
+    v.trim().trim_start_matches(['v', 'V', '.']).to_string()
 }
 
 /// true when `latest` is newer than `installed` (semver when both parse, else "different").
@@ -232,6 +241,19 @@ mod tests {
         assert!(!is_newer("latest", "1.0"));
         assert!(is_newer("2.0.0-beta", "1.9"));
         assert!(!is_newer("v0.2.4", "0.2.4"));
+        assert!(!is_newer("v.1.2.4", "1.2.4"));
+        assert!(is_newer("v.1.2.5", "v.1.2.4"));
+    }
+
+    #[test]
+    fn auto_update_is_on_for_what_can_update_itself() {
+        assert!(default_auto("github:o/r", "mod-x", true), "GitHub release with an asset pattern");
+        assert!(!default_auto("github:o/r", "mod-x", false), "a fixed release file has nothing newer to find");
+        assert!(default_auto("https://example.org/x.zip", "hub-x", false), "hub projects update from the hub index");
+        assert!(!default_auto("https://example.org/x.zip", "mod-x", false), "a plain link stays off");
+        // Records written before 0.5.8 have no auto_set: they load as not set by the player.
+        let old: InstallRecord = serde_json::from_str(r#"{"entryId":"x","game":"tmnf","kind":"catalog","source":"github:o/r","version":"1","root":"R","installedAt":"t","autoUpdate":false}"#).unwrap();
+        assert!(!old.auto_set && !old.auto_update);
     }
 
     #[test]
@@ -240,7 +262,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         let rec = |v: &str| InstallRecord {
             entry_id: "x".into(), game: "tmnf".into(), kind: "catalog".into(), spec: None, source: "github:o/r".into(), version: v.into(),
-            asset: "a.zip".into(), sha256: String::new(), files: vec![], root: "R".into(), installed_at: "t".into(), backup_id: None, auto_update: true,
+            asset: "a.zip".into(), sha256: String::new(), files: vec![], root: "R".into(), installed_at: "t".into(), backup_id: None, auto_update: true, auto_set: false,
         };
         record(&d, rec("1.0")).unwrap();
         set_auto(&d, "x", "tmnf", false).unwrap();
@@ -249,6 +271,7 @@ mod tests {
         assert_eq!(l.len(), 1);
         assert_eq!(l[0].version, "1.1");
         assert!(!l[0].auto_update, "the user's choice stays");
+        assert!(l[0].auto_set, "and is marked as the user's");
         forget(&d, "x", "tmnf").unwrap();
         assert!(list(&d).is_empty());
         let _ = std::fs::remove_dir_all(&d);

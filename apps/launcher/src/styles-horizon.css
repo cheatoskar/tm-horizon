@@ -110,3 +110,16 @@
   .hh-card .hh-row > span:not([class]) { margin-left: auto; }
   .hh-card .hh-row > span:not([class]) ~ :last-child { margin-left: 0; }
 }
+
+/* Download / install / update of the client in TMLoader: one line under the card's row (HorizonForeverCard). */
+.hh-prog { display: flex; align-items: center; gap: 10px; margin: 10px 0 2px; padding: 10px 12px; border-radius: 10px; background: rgba(var(--tint), 0.04); box-shadow: inset 0 0 0 1px var(--line); font-size: 13px; }
+.hh-prog .grow { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.hh-prog-ico { display: inline-flex; flex: none; color: var(--acc-2); }
+.hh-prog.done .hh-prog-ico { color: var(--good); }
+.hh-prog.failed .hh-prog-ico { color: var(--warn); }
+.hh-prog-text { display: flex; justify-content: space-between; gap: 10px; font-weight: 600; }
+.hh-prog-bar { position: relative; height: 4px; border-radius: 2px; overflow: hidden; background: rgba(var(--tint), 0.1); }
+.hh-prog-bar > i { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 2px; background: var(--acc); transition: width 0.2s linear; }
+.hh-prog-bar.busy > i { width: 35%; animation: hh-prog-run 1.1s ease-in-out infinite; }
+@keyframes hh-prog-run { from { left: -35%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .hh-prog-bar.busy > i { animation: none; left: 0; width: 100%; opacity: 0.45; } }

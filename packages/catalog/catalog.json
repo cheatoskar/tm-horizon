@@ -3701,6 +3701,38 @@
    "modType": "utility"
   },
   {
+   "id": "blockmover",
+   "name": "BlockMover",
+   "category": "mod",
+   "games": [
+    "tmnf"
+   ],
+   "url": "https://github.com/Timdz42/BlockMover",
+   "api": null,
+   "description": "Track editor mod: move, rotate and copy blocks live, save blueprints (.tmgroup), F3 overlay. Needs TMLoader, TMUnlimiter and CoreMod.",
+   "maintainer": "tim.dz (Timdz42)",
+   "language": "en",
+   "status": "unclear",
+   "checked": null,
+   "launcher": "install/update from GitHub releases",
+   "installSpec": {
+    "kind": "tmloader-product",
+    "download": {
+     "github": "Timdz42/BlockMover",
+     "asset": "BlockMover.zip"
+    },
+    "games": [
+     "tmnf"
+    ],
+    "requires": [
+     "TMLoader",
+     "TMUnlimiter"
+    ],
+    "note": "TMLoader product BlockMover/<version> (several versions in one zip); needs TMUnlimiter 2.0.2 and CoreMod."
+   },
+   "modType": "utility"
+  },
+  {
    "id": "openplanet",
    "name": "Openplanet",
    "category": "mod",

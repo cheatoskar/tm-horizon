@@ -114,6 +114,77 @@ fn tml_package(st: &AppState) -> Result<hh::TmlSource, String> {
     }
 }
 
+/// One step of a Horizon Client install or update for the card ("hh-progress"): "check", "download"
+/// (received/total bytes), "install", "done" or "failed" (message).
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TmlProgress {
+    pub step: String,
+    pub received: u64,
+    pub total: Option<u64>,
+    pub version: Option<String>,
+    pub message: Option<String>,
+}
+
+fn tml_progress(app: &AppHandle, p: TmlProgress) {
+    use tauri::Emitter;
+    let _ = app.emit("hh-progress", p);
+}
+
+/// [`tml_package`] that reports the zip download to the card.
+fn tml_package_progress(app: &AppHandle, st: &AppState) -> Result<hh::TmlSource, String> {
+    if source_info(st).1.is_some() {
+        return tml_package(st);
+    }
+    tml_progress(app, TmlProgress { step: "check".into(), ..Default::default() });
+    let fetch = |url: &str, max: u64| -> Result<Vec<u8>, String> {
+        if !url.to_ascii_lowercase().ends_with(".zip") {
+            return crate::net::get_bytes(url, max);
+        }
+        crate::net::get_bytes_progress(url, max, &mut |received, total| tml_progress(app, TmlProgress { step: "download".into(), received, total, ..Default::default() }))
+    };
+    hh::github_tml_cached_with(&fetch)
+}
+
+/// History for a TMLoader install of the client: the profiles, the version folder it writes and the
+/// product's description.yaml. Not the whole product folder: that holds every older version (often
+/// several hundred MB), and hashing and copying it before and after made an update take minutes.
+fn tml_history_watches(root: &Path, version: &str) -> Vec<crate::history::Watch> {
+    let pdir = hh::tml_product_dir(root);
+    let mut w = crate::history::tml_profiles(root);
+    w.push(crate::history::Watch::Tree(pdir.join(version)));
+    w.push(crate::history::Watch::File(pdir.join("description.yaml")));
+    w
+}
+
+/// Installs the package into TMLoader (History, refresh) and ticks it in `profiles`.
+fn tml_install(st: &AppState, src: &hh::TmlSource, profiles: &[String], kind: &str) -> Result<String, String> {
+    let root = st.tmloader_root().ok_or("TMLoader not found")?;
+    crate::tmloader::ensure_idle()?;
+    let op = crate::history::Op::for_game("tmnf", kind, "Horizon Client").detail(&src.pkg.version);
+    let _history = crate::history::Recorder::start(&st.data_dir, op, tml_history_watches(&root, &src.pkg.version));
+    hh::tml_apply(&root, &src.pkg, &src.extra, src.product_desc.as_deref(), profiles, &st.backup_dir())
+}
+
+/// What an update means for the profiles: those that run the new version and those pinned to another.
+fn tml_update_note(root: &Path, version: &str) -> String {
+    let profiles = crate::tmloader::read_info(root).profiles;
+    let with: Vec<&crate::tmloader::TmlProfile> = profiles.iter().filter(|p| p.mods.iter().any(|m| m.id == format::TML_PRODUCT)).collect();
+    let pinned: Vec<String> = with
+        .iter()
+        .filter_map(|p| p.mods.iter().find(|m| m.id == format::TML_PRODUCT).and_then(|m| m.version.as_deref()).filter(|v| *v != version).map(|v| format!("{} ({v})", p.name)))
+        .collect();
+    let used: Vec<&str> = with.iter().filter(|p| !pinned.iter().any(|x| x.starts_with(&format!("{} (", p.name)))).map(|p| p.name.as_str()).collect();
+    let mut s = format!("Horizon Client {version} installed.");
+    if !used.is_empty() {
+        s.push_str(&format!(" Used by: {}.", used.join(", ")));
+    }
+    if !pinned.is_empty() {
+        s.push_str(&format!(" Kept on a pinned version: {}.", pinned.join(", ")));
+    }
+    s
+}
+
 fn res(r: Result<String, String>) -> ActionResult {
     match r {
         Ok(m) => ok(m, None),
@@ -526,7 +597,11 @@ pub async fn horizon_tml_prepare(app: tauri::AppHandle) -> Result<hh::TmlPlan, S
     crate::bg::run(move || -> Result<hh::TmlPlan, String> {
         let st = tauri::Manager::state::<AppState>(&app);
         let root = st.tmloader_root().ok_or("TMLoader not found")?;
-        hh::tml_plan(&root, &tml_package(&st)?.pkg)
+        let src = tml_package_progress(&app, &st);
+        if let Err(e) = &src {
+            tml_progress(&app, TmlProgress { step: "failed".into(), message: Some(e.clone()), ..Default::default() });
+        }
+        hh::tml_plan(&root, &src?.pkg)
     })
     .await
 }
@@ -535,16 +610,37 @@ pub async fn horizon_tml_prepare(app: tauri::AppHandle) -> Result<hh::TmlPlan, S
 pub async fn horizon_tml_apply(app: AppHandle, profiles: Vec<String>) -> ActionResult {
     crate::bg::run(move || -> ActionResult {
         let st = app.state::<AppState>();
-        let r = (|| {
+        let r = tml_package(&st).and_then(|src| tml_install(&st, &src, &profiles, "host-install"));
+        crate::commands::refresh_tmloader(&st);
+        res(r)
+    })
+    .await
+}
+
+/// Updates the installed client to the source's version: no profile choice. Every profile that has it
+/// on runs the newest installed version, and TM Horizon's instances link TMLoader's products at each
+/// start, so one install reaches all of them (a profile pinned to a version stays on it). Reports each
+/// step as "hh-progress".
+#[tauri::command]
+pub async fn horizon_tml_update(app: AppHandle) -> ActionResult {
+    crate::bg::run(move || -> ActionResult {
+        let st = app.state::<AppState>();
+        let r = (|| -> Result<String, String> {
             let root = st.tmloader_root().ok_or("TMLoader not found")?;
+            if hh::tml_versions(&root).is_empty() {
+                return Err("Horizon Client is not installed in TMLoader".into());
+            }
             crate::tmloader::ensure_idle()?;
-            let src = tml_package(&st)?;
-            let mut w = crate::history::tml_profiles(&root);
-            w.push(crate::history::Watch::Tree(hh::tml_product_dir(&root)));
-            let _history = crate::history::Recorder::start(&st.data_dir, crate::history::Op::for_game("tmnf", "host-install", "Horizon Client"), w);
-            hh::tml_apply(&root, &src.pkg, &src.extra, src.product_desc.as_deref(), &profiles, &st.backup_dir())
+            let src = tml_package_progress(&app, &st)?;
+            tml_progress(&app, TmlProgress { step: "install".into(), version: Some(src.pkg.version.clone()), ..Default::default() });
+            tml_install(&st, &src, &[], "mod-update")?;
+            Ok(tml_update_note(&root, &src.pkg.version))
         })();
         crate::commands::refresh_tmloader(&st);
+        match &r {
+            Ok(m) => tml_progress(&app, TmlProgress { step: "done".into(), message: Some(m.clone()), ..Default::default() }),
+            Err(e) => tml_progress(&app, TmlProgress { step: "failed".into(), message: Some(e.clone()), ..Default::default() }),
+        }
         res(r)
     })
     .await

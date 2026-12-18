@@ -4,7 +4,7 @@ import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type {
   ActionResult, AppInfo, Clip, ExchangePost, FoundInstall, GameSource, HubBackend, HubFiles, LaunchRequest, NativeEvent, NativeSettings, Pack, PackCheck, Report, TasInfo, Verdict, WebDownload, ProxyScan, EswcPlan, EswcBackup, CatalogPlan, CatalogBackup, InstallRecord, UpdateInfo,
-  GbxInfo, LocalMapFile, SkinItem, Instance, InstanceCheck, InstanceCreated, InstanceUsage, AddonsInfo, AddonPlan, AddonInstalled, AddonUpdate, HorizonApi, MoreProject, GbxOpenInfo, GbxAssocStatus } from './backend';
+  GbxInfo, LocalMapFile, SkinItem, Instance, InstanceCheck, InstanceCreated, InstanceUsage, AddonsInfo, AddonPlan, AddonInstalled, AddonUpdate, HorizonApi, HhTmlProgress, MoreProject, GbxOpenInfo, GbxAssocStatus } from './backend';
 import type { ModIndex, Snapshot } from './types';
 
 export const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -207,6 +207,8 @@ export function createNativeBackend(bundledIndex: ModIndex): HubBackend {
         tmlStatus: (game, profile) => invoke('horizon_tml_status', { game, profile }),
         tmlPrepare: () => invoke('horizon_tml_prepare'),
         async tmlApply(profiles) { const r = await act('horizon_tml_apply', { profiles }); setSnap(await invoke<Snapshot>('tml_snapshot')); return r; },
+        async tmlUpdate() { const r = await act('horizon_tml_update', {}); setSnap(await invoke<Snapshot>('tml_snapshot')); return r; },
+        onTmlProgress(f) { let off: (() => void) | null = null, dead = false; void listen<HhTmlProgress>('hh-progress', (e) => f(e.payload)).then((u) => { if (dead) u(); else off = u; }); return () => { dead = true; off?.(); }; },
         async tmlRemove() { const r = await act('horizon_tml_remove', {}); setSnap(await invoke<Snapshot>('tml_snapshot')); return r; },
         async tmlSetProfile(profile, on) { const r = await act('horizon_tml_set_profile', { profile, on }); setSnap(await invoke<Snapshot>('tml_snapshot')); return r; },
         catalog: () => invoke('horizon_catalog'),
