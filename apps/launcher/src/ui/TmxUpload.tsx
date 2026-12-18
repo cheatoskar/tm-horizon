@@ -10,7 +10,7 @@ import { Modal } from './Modal';
 
 type Source = 'mod' | 'folder' | 'host' | 'manual';
 export type UploadStatus = {
-  games: { game: string; site: string; enabled: boolean; source: 'mod' | 'folder'; folder: string | null }[];
+  games: { game: string; site: string; enabled: boolean; offByGame: boolean; source: 'mod' | 'folder'; folder: string | null }[];
   confirmed: boolean;
   bridge: { state: 'off' | 'no-game' | 'pairing' | 'connected'; mod: string | null };
   handoverPort: number | null;
@@ -112,7 +112,7 @@ export function TmxUploadPanel() {
           <div className="setrow" key={g.game} title={t('tmxup.toggle')}>
             <div className="grow">
               <b>{name(g.game)}</b>
-              <div className="dim small setnote">{g.site} · {g.source === 'mod' ? t('tmxup.srcMod') : t('tmxup.srcFolder')}</div>
+              <div className="dim small setnote">{g.site} · {g.source === 'mod' ? t('tmxup.srcMod') : t('tmxup.srcFolder')}{g.offByGame ? ' · ' + t('tmxup.offByGame') : ''}</div>
             </div>
             <Toggle on={g.enabled} label={t('tmxup.toggle') + ': ' + name(g.game)} onChange={() => toggle(g)} />
           </div>

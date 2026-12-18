@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 import { ArrowUpCircle, Loader2, RefreshCw, Undo2 } from 'lucide-react';
 import { backend, isNative, type HostUpdate, type InstallRecord, type UpdateInfo } from '../data/backend';
 import { CATALOG } from '../data/hub';
+import { buildMods } from '../data/model';
+import { tmlModsDue } from '../data/autoUpdates';
 import { getHubSource, hubPayload } from '../data/hubIndex';
 import { go, useHubState } from '../state';
 import { useT } from '../i18n';
@@ -15,7 +17,15 @@ const useHub = () => getHubSource().enabled && hubPayload() !== null;
 /** Hub updates install the hub's current spec (new file and checksum), not the recorded one. */
 const specFor = (u: UpdateInfo) => (u.via === 'hub' ? CATALOG.find((c) => c.id === u.entryId)?.installSpec ?? null : null);
 
-/** Checks once at start-up and runs the updates whose auto-update switch is on (not while a game runs). */
+/** Waits for the first fresh mod index of this start (or `ms`), so updates compare with the servers, not a cache. */
+const freshIndex = (ms: number) => new Promise<void>((done) => {
+  const off = backend.on?.((e) => { if (e.type === 'modIndex') { off?.(); done(); } });
+  setTimeout(() => { off?.(); done(); }, ms);
+});
+
+/** Checks once at start-up and runs the updates whose auto-update switch is on (not while a game runs):
+ * catalog mods by their own switch; TMLoader mods used in a profile and the Horizon Client in TMLoader by
+ * Settings > "Auto-update mods" (on by default). */
 let autoRan = false;
 export function useAutoUpdates() {
   const hub = useHubState();
@@ -31,6 +41,23 @@ export function useAutoUpdates() {
           hub.toast(r.ok ? { message: `${nameOf(u.entryId)} ${u.latest}: ${r.message}` } : r);
         }
       } catch { /* offline: try next start */ }
+      if (backend.info?.()?.settings.modsAutoUpdate === false) return;
+      // TMLoader writes are refused while TMLoader or the game runs: then the next start tries again.
+      const running = async () => (await backend.isRunning?.('tmnf')) || (await backend.isRunning?.('tmuf'));
+      try {
+        await freshIndex(30000);
+        const snap = backend.snapshot();
+        if (!snap.tmloader.installed || await running()) return;
+        for (const m of tmlModsDue(snap.tmloader.profiles ?? [], buildMods(snap, backend.modIndex()))) {
+          const r = await backend.installMod(m.id, m.version, '', false);
+          if (r.ok) hub.toast({ message: `${m.id} ${m.version}: ${r.message}` });
+        }
+        const host = (await backend.horizon?.updates?.()) ?? [];
+        if (host.some((h) => h.label === 'TMLoader' && h.update) && backend.horizon?.tmlUpdate && !(await running())) {
+          const r = await backend.horizon.tmlUpdate();
+          if (r.ok) hub.toast(r);
+        }
+      } catch { /* offline or busy: try next start */ }
     }, 8000);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 }

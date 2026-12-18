@@ -80,6 +80,8 @@ pub struct Request {
     pub query: HashMap<String, String>,
     pub host: String,
     pub key: String,
+    /// The `Origin` header: browsers send it with every POST, the game's host never does.
+    pub origin: String,
     pub body: Vec<u8>,
 }
 
@@ -128,6 +130,7 @@ pub fn parse_request(raw: &[u8]) -> Option<Request> {
         match k.as_str() {
             "host" => r.host = v.to_ascii_lowercase(),
             "x-horizon-key" => r.key = v.to_string(),
+            "origin" => r.origin = v.to_string(),
             "content-length" => length = v.parse().ok()?,
             _ => {}
         }
@@ -467,7 +470,12 @@ pub struct Bridge {
     pub version: String,
     /// Called when asks or pairings change (the UI listens).
     pub on_change: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+    /// The game's TMX Upload module was switched off/on: (site code, on) -> what TM Horizon's upload switches did
+    /// (tmxupload::switch_from_game). None: not wired (tests, or before the start) -> 503.
+    pub on_upload_switch: Mutex<Option<UploadSwitchFn>>,
 }
+
+pub type UploadSwitchFn = Arc<dyn Fn(&str, bool) -> Result<crate::tmxupload::GameSwitch, String> + Send + Sync>;
 
 #[derive(Serialize, Deserialize, Default)]
 struct Saved {
@@ -519,7 +527,7 @@ impl Bridge {
                 }
             }
         }
-        Bridge { inner: Mutex::new(inner), changed: Condvar::new(), path, tmx, version: version.into(), on_change: Mutex::new(None) }
+        Bridge { inner: Mutex::new(inner), changed: Condvar::new(), path, tmx, version: version.into(), on_change: Mutex::new(None), on_upload_switch: Mutex::new(None) }
     }
 
     fn save(&self, i: &Inner) {
@@ -943,6 +951,31 @@ impl Bridge {
         last
     }
 
+    /// `POST /v1/upload/switch` `{"site":"tmuf","on":false}`: the game's TMX Upload module was switched off (or on
+    /// again). Only for the paired game's own switches (TMNF and TMUF count as one: TMLoader's TmForever.exe pairs as
+    /// "tmnf" in TMUF too), only from the game's host: a request with an Origin header comes from a browser page and is
+    /// refused. What may change is decided in tmxupload::switch_from_game (off always, on only what the game turned off).
+    fn upload_switch(&self, r: &Request) -> Answer {
+        if !r.origin.is_empty() {
+            return Answer::err(403, "forbidden");
+        }
+        let v: Value = serde_json::from_slice(&r.body).unwrap_or(Value::Null);
+        let (Some(site), Some(on)) = (v.get("site").and_then(Value::as_str), v.get("on").and_then(Value::as_bool)) else {
+            return Answer::err(400, "site and on needed");
+        };
+        let paired = self.inner.lock().unwrap().paired.iter().find(|p| p.key == r.key).map(|p| p.game.clone()).unwrap_or_default();
+        let forever = |g: &str| g == "tmnf" || g == "tmuf";
+        if site != paired && !(forever(site) && forever(&paired)) {
+            return Answer::err(403, "not this game");
+        }
+        let f = self.on_upload_switch.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let Some(f) = f else { return Answer::err(503, "not ready") };
+        match f(site, on) {
+            Ok(s) => Answer::json(200, json!({ "ok": true, "changed": s.changed, "uploading": s.uploading })),
+            Err(e) => Answer::err(400, &e),
+        }
+    }
+
     /// Answers one request (the HTTP server calls it on a connection thread).
     pub fn answer(&self, r: &Request) -> Answer {
         let host_name = r.host.rsplit_once(':').map(|(h, _)| h).unwrap_or(&r.host);
@@ -990,6 +1023,7 @@ impl Bridge {
                 }
                 None => Answer::err(400, "unknown game"),
             },
+            ("POST", "/v1/upload/switch") => self.upload_switch(r),
             ("GET", "/v1/tmx/replay") => match id {
                 Some(i) => self.replay(game, r.query.get("site").map(String::as_str).unwrap_or(""), i),
                 None => Answer::err(400, "id needed"),
@@ -1199,6 +1233,8 @@ pub mod app {
         *bridge.on_change.lock().unwrap() = Some(Box::new(move || {
             let _ = a.emit("client-bridge", b2.status());
         }));
+        let a = app.clone();
+        *bridge.on_upload_switch.lock().unwrap() = Some(Arc::new(move |site: &str, on: bool| crate::tmxupload::app::game_switch(&a, site, on)));
         set_global(bridge.clone());
         // Screenshot and test builds run next to a real TM Horizon: TMHUB_NO_BRIDGE=1 keeps them off the
         // bridge ports so no running game can pair with them.
@@ -1557,5 +1593,49 @@ mod tests {
         let mut out = String::new();
         c.read_to_string(&mut out).unwrap();
         assert!(out.starts_with("HTTP/1.1 200") && out.contains("tm-horizon"), "{out}");
+    }
+
+    #[test]
+    fn upload_switch_only_for_the_paired_game_and_never_from_a_browser() {
+        let b = bridge();
+        let key = paired(&b); // paired as "tmnf"
+        let body = |site: &str, on: &str| format!(r#"{{"site":"{site}","on":{on}}}"#);
+        // Not wired yet (tests, start-up): no answer that looks like a change.
+        assert_eq!(b.answer(&req("POST", "/v1/upload/switch", &key, &body("tmnf", "false"))).status, 503);
+        let calls: Arc<Mutex<Vec<(String, bool)>>> = Arc::new(Mutex::new(vec![]));
+        let c2 = calls.clone();
+        *b.on_upload_switch.lock().unwrap() = Some(Arc::new(move |site: &str, on: bool| {
+            c2.lock().unwrap().push((site.to_string(), on));
+            Ok(crate::tmxupload::GameSwitch { changed: if on { vec![] } else { vec!["tmuf".into(), "tmnf".into()] }, uploading: on })
+        }));
+        // No key / a wrong key: 401, nothing called.
+        assert_eq!(b.answer(&req("POST", "/v1/upload/switch", "", &body("tmnf", "false"))).status, 401);
+        assert_eq!(b.answer(&req("POST", "/v1/upload/switch", "nope", &body("tmnf", "false"))).status, 401);
+        // A rebound page (its own Host): 403. GET has no side effect: 404.
+        let mut r = req("POST", "/v1/upload/switch", &key, &body("tmnf", "false"));
+        r.host = "evil.example:27331".into();
+        assert_eq!(b.answer(&r).status, 403);
+        assert_eq!(b.answer(&req("GET", "/v1/upload/switch?site=tmnf&on=false", &key, "")).status, 404);
+        // A browser always sends Origin with a POST: refused even with the key.
+        let raw = format!("POST /v1/upload/switch HTTP/1.1\r\nHost: 127.0.0.1:27331\r\nOrigin: https://evil.example\r\nX-Horizon-Key: {key}\r\nContent-Length: {}\r\n\r\n{}", body("tmnf", "false").len(), body("tmnf", "false"));
+        let r = parse_request(raw.as_bytes()).unwrap();
+        assert_eq!(r.origin, "https://evil.example");
+        assert_eq!(b.answer(&r).status, 403);
+        // Only the paired game's own switch (TMNF and TMUF are one), a bool "on", a known code.
+        assert_eq!(b.answer(&req("POST", "/v1/upload/switch", &key, &body("tms", "false"))).status, 403);
+        assert_eq!(b.answer(&req("POST", "/v1/upload/switch", &key, r#"{"site":"tmnf","on":"no"}"#)).status, 400);
+        assert_eq!(b.answer(&req("POST", "/v1/upload/switch", &key, r#"{"site":"tmnf"}"#)).status, 400);
+        assert_eq!(b.answer(&req("POST", "/v1/upload/switch", &key, "")).status, 400);
+        assert!(calls.lock().unwrap().is_empty(), "nothing above reached the switches");
+        let a = b.answer(&req("POST", "/v1/upload/switch", &key, &body("tmuf", "false")));
+        assert_eq!(a.status, 200);
+        let v: Value = serde_json::from_slice(&a.body).unwrap();
+        assert_eq!((v["ok"].as_bool(), v["uploading"].as_bool(), v["changed"].clone()), (Some(true), Some(false), json!(["tmuf", "tmnf"])));
+        assert_eq!(b.answer(&req("POST", "/v1/upload/switch", &key, &body("tmnf", "true"))).status, 200);
+        assert_eq!(*calls.lock().unwrap(), vec![("tmuf".to_string(), false), ("tmnf".to_string(), true)]);
+        // Forgotten in TM Horizon: the key is gone, so is the switch.
+        b.forget(None);
+        assert_eq!(b.answer(&req("POST", "/v1/upload/switch", &key, &body("tmnf", "false"))).status, 401);
+        assert_eq!(calls.lock().unwrap().len(), 2);
     }
 }

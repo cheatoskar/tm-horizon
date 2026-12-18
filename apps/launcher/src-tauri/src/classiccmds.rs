@@ -372,12 +372,18 @@ pub async fn highlands_set_enabled(app: AppHandle, on: bool) -> Result<suggest::
 /// hides them. `profile` is the TMLoader profile that starts the game (Forever).
 #[tauri::command(async)]
 pub fn suggestions_done(st: State<AppState>, game: String, profile: Option<String>) -> Vec<String> {
-    let dir = st.install_dir(&game);
+    // Right after the start the UI shows the saved scan while the new one runs; the install comes from
+    // the same saved scan then (before, the folder was unknown here and Highlands was offered again).
+    let dir = st.install_or_cached(&game).map(|i| std::path::PathBuf::from(i.path));
     let mut out = vec![];
     if game == "tmuf" {
         if let Some(d) = &dir {
-            let hist: Vec<crate::history::Change> = crate::history::list(&st.data_dir, Some("tmuf"), false).into_iter().map(|v| v.change).collect();
-            if suggest::highlands_present(d, &hist) {
+            // The two key files first; the History is read only when they are not there.
+            let present = suggest::highlands_state(d).installed || {
+                let hist: Vec<crate::history::Change> = crate::history::list(&st.data_dir, Some("tmuf"), false).into_iter().map(|v| v.change).collect();
+                suggest::highlands_present(d, &hist)
+            };
+            if present {
                 out.push("highlands".to_string());
             }
         }

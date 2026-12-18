@@ -1,0 +1,27 @@
+/* Primary button and Play: accent outline with accent text, the accent fill comes on hover. Loaded last, so it
+ * also beats the older gradient rules (styles.css, styles-glass.css, the TAS mode colours). The running state
+ * (green) and the starting bar keep their own rules. */
+:root .btn.primary,
+:root .btn.play {
+  background: transparent;
+  color: var(--acc-2);
+  border-color: transparent;
+  box-shadow: inset 0 0 0 1.5px rgba(var(--acc-rgb), 0.8);
+  filter: none;
+  transition: transform 0.12s, background 0.15s, color 0.15s, box-shadow 0.15s;
+}
+/* Light theme: over the hero picture the button gets the same light base as the profile button next to it. */
+:root[data-theme="light"] .hero .btn.play,
+:root[data-theme="light"] .hero .btn.primary { background: color-mix(in srgb, #fff 70%, transparent); }
+:root .btn.primary:hover:not(:disabled),
+:root .btn.play:hover:not(:disabled) {
+  background: var(--acc);
+  color: var(--acc-ink);
+  box-shadow: inset 0 0 0 1.5px var(--acc), 0 8px 22px -12px rgba(var(--acc-rgb), 0.9);
+  filter: none;
+}
+:root .btn.primary:focus-visible,
+:root .btn.play:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+/* Off: grey edge and text, so it does not read as a weaker orange button. */
+:root .btn.primary:disabled,
+:root .btn.play:disabled:not(.launching) { color: var(--dim); box-shadow: inset 0 0 0 1.5px var(--line-2); opacity: 0.7; }

@@ -386,6 +386,7 @@ pub fn run() {
             horizoncmds::horizon_tml_status,
             horizoncmds::horizon_tml_prepare,
             horizoncmds::horizon_tml_apply,
+            horizoncmds::horizon_tml_update,
             horizoncmds::horizon_tml_remove,
             horizoncmds::horizon_tml_set_profile,
             horizoncmds::horizon_catalog,

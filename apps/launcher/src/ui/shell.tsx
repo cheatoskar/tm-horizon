@@ -106,9 +106,14 @@ export function Sidebar() {
     setTip({ label, x: r.right + 10, y: r.top + r.height / 2 });
   };
   const hide = () => { setTip(null); void backend.web?.tipHide().catch(() => undefined); };
-  // Each section keeps its last route like a browser tab (navHistory.openSection).
-  useEffect(() => { rememberSection(active, location.hash); }, [active, route.page, route.arg]);
-  const open = (page: string) => openSection(page, active, () => { if (page === 'mods') resetModsView(); go(page); });
+  // Each section keeps its last route like a browser tab (navHistory.openSection). Mods keeps only its list
+  // (search and filters live in modsView): a mod page is never reopened from the sidebar.
+  useEffect(() => { rememberSection(active, active === 'mods' ? '#/mods' : location.hash); }, [active, route.page, route.arg]);
+  const open = (page: string) => {
+    // From a mod page, Mods goes back to the list as it was; on the list itself it starts fresh.
+    if (page === 'mods' && active === 'mods' && route.arg) { go('mods'); return; }
+    openSection(page, active, () => { if (page === 'mods') resetModsView(); go(page); });
+  };
   const item = (page: string, Icon: typeof Home, label: string) => (
     <button key={page} className={'rail-btn' + (active === page ? ' on' : '')} onClick={() => { hide(); open(page); }} aria-label={t(label)}
       onMouseEnter={show(t(label))} onMouseLeave={hide} onFocus={show(t(label))} onBlur={hide}>

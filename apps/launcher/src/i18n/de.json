@@ -1210,6 +1210,7 @@
   "tmxup.toggle": "Neue Bestzeiten zu TMX hochladen",
   "tmxup.srcMod": "100%-TMX-Mod oder Replay-Ordner",
   "tmxup.srcFolder": "Replay-Ordner / Horizon Client",
+  "tmxup.offByGame": "Im Spiel ausgeschaltet",
   "tmxup.bridge": "100%-TMX-Mod",
   "tmxup.bridge.off": "aus",
   "tmxup.bridge.noGame": "läuft nicht",

@@ -129,6 +129,8 @@ export interface NativeSettings {
   setupDone?: boolean | null;
   /** Sidebar pages the player hid (data/navPages.ts); missing = all shown. */
   hiddenPages?: string[];
+  /** At start: update TMLoader mods used in a profile and the Horizon Client in TMLoader (default on). */
+  modsAutoUpdate?: boolean;
   /** Extra Statistics replay folders per game family. */
   statsReplayFolders?: Record<string, string[]>;
 }
@@ -355,7 +357,7 @@ export interface HubBackend {
     setupDownload?(game: string): Promise<{ path: string; url: string; version: string; size: number; sha256: string }>;
     setupRun?(game: string, path: string): Promise<void>;
   };
-  saveSettings?(patch: Partial<Pick<NativeSettings, 'hubUrl' | 'updateUrl' | 'eswcUseLauncher' | 'useLauncher' | 'protocolAsked' | 'discordPresence' | 'discordTas' | 'coverDownloads' | 'language' | 'theme' | 'accent' | 'density' | 'modsView' | 'defaultGame' | 'playFromHome' | 'setupDone' | 'hiddenPages'>>): Promise<NativeSettings>;
+  saveSettings?(patch: Partial<Pick<NativeSettings, 'hubUrl' | 'updateUrl' | 'eswcUseLauncher' | 'useLauncher' | 'protocolAsked' | 'discordPresence' | 'discordTas' | 'coverDownloads' | 'language' | 'theme' | 'accent' | 'density' | 'modsView' | 'defaultGame' | 'playFromHome' | 'setupDone' | 'hiddenPages' | 'modsAutoUpdate'>>): Promise<NativeSettings>;
   /** Which install folder of a game Play starts (null = the first one). */
   setSelectedInstall?(game: string, dir: string | null): Promise<void>;
   protocol?: { register(): Promise<ActionResult>; unregister(): Promise<ActionResult> };
@@ -468,12 +470,19 @@ export interface HorizonApi {
   tmlStatus(game: string, profile: string | null): Promise<HhTmlStatus>;
   tmlPrepare(): Promise<HhTmlPlan>;
   tmlApply(profiles: string[]): Promise<ActionResult>;
+  /** Update of the installed client: no profile choice; steps come through onTmlProgress. */
+  tmlUpdate?(): Promise<ActionResult>;
+  /** Steps of a client download, install or update ("hh-progress"). Returns the unsubscribe. */
+  onTmlProgress?(f: (p: HhTmlProgress) => void): () => void;
   tmlRemove(): Promise<ActionResult>;
   tmlSetProfile(profile: string, on: boolean): Promise<ActionResult>;
   catalog(): Promise<HhCatalog>;
   lookGet?(w: HhWhere): Promise<HhLookInfo>;
   lookSet?(w: HhWhere, look: HhLook): Promise<ActionResult>;
 }
+
+/** One step of a Horizon Client download/install/update (Rust: horizoncmds::TmlProgress). */
+export interface HhTmlProgress { step: 'check' | 'download' | 'install' | 'done' | 'failed'; received: number; total: number | null; version: string | null; message: string | null }
 
 export interface EswcPlanFile { name: string; action: 'new' | 'replace' | 'keep' | 'same' | 'remove' }
 export interface EswcPlan { modId: string; version: string; installed: string | null; files: EswcPlanFile[]; conflicts: string[]; touchesDinput8: boolean; backupRoot: string }

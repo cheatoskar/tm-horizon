@@ -252,7 +252,8 @@ export function InstallationsCard({ g }: { g: GameView }) {
                 <span className="dim small ellip" title={[src.tip, i.path].filter(Boolean).join('\n')}>{[src.label, i.exe ? folderName(i.exe) : null].filter(Boolean).join(' · ')}</span>
               </div>
               <div className="inst-actions">
-                {!on && <button className="btn ghost sm" onClick={() => set(i.path)} title={t('gm.setDefaultTip')}>{t('gm.setDefault')}</button>}
+                {/* Also on the default folder (greyed), so every row has the same buttons in the same place. */}
+                <button className="btn ghost sm" disabled={on} onClick={() => set(i.path)} title={on ? t('gm.isDefaultTip') : t('gm.setDefaultTip')}>{t('gm.setDefault')}</button>
                 <button className="btn primary sm" disabled={!!hub.launching[g.id] && hub.launching[g.id] !== 'running'} title={t('gm.playHereTip')}
                   onClick={() => void hub.play(g.id, null, false, list.length > 1 ? i.path : null)}>{hub.launching[g.id] && hub.launching[g.id] !== 'running' ? <Loader2 size={13} className="spin" /> : <Play size={13} fill="currentColor" />} {t('gm.playHere')}</button>
                 {all.length > 1 && <button className="btn icon tiny" title={isHidden(i.path) ? t('gm.unhide') : t('gm.hide')} aria-label={isHidden(i.path) ? t('gm.unhide') : t('gm.hide')} onClick={() => toggleHide(i.path)}><EyeOff size={14} /></button>}

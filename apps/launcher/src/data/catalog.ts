@@ -115,6 +115,7 @@ export const MOD_CATEGORIES: Record<string, string[]> = {
   TmForever: ['Game'],
   CoreMod: ['Library', 'Fixes'],
   TMUnlimiter: ['Editor'],
+  BlockMover: ['Editor'],
   TMInterface: ['TAS', 'Tools'],
   'Competition Patch': ['Competitive', 'Fixes'],
   CenterSpeed: ['HUD'],

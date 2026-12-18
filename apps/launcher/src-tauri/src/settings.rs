@@ -73,6 +73,10 @@ pub struct Settings {
     pub update_at_start: bool,
     /// Download updates in the background and install them at the next start or when the launcher closes.
     pub update_auto: bool,
+    /// At start, update the TMLoader mods used in a profile and the Horizon Client in TMLoader when a newer
+    /// version is out (not while TMLoader or the game runs). On by default, also for settings files from
+    /// before it existed (there was no switch to turn off). Catalog mods keep their own switch per mod.
+    pub mods_auto_update: bool,
     /// Install folder the player picked per game (Play, the Horizon Host card and the game page use
     /// the same one); a folder that is no longer an install of the game is ignored.
     pub selected_install: BTreeMap<String, String>,
@@ -127,6 +131,7 @@ impl Default for Settings {
             update_channel: "stable".into(),
             update_at_start: true,
             update_auto: true,
+            mods_auto_update: true,
             selected_install: BTreeMap::new(),
             linux: Default::default(),
             setup_done: None,
@@ -244,6 +249,9 @@ mod tests {
         assert!(!l.discord_presence);
         assert_eq!(l.density, "normal");
         assert_eq!(l.mods_view, "tiles", "old files get the tiles layout");
+        assert!(l.mods_auto_update, "mods update by themselves unless turned off");
+        std::fs::write(&p, r#"{"modsAutoUpdate":false}"#).unwrap();
+        assert!(!load(&p).mods_auto_update, "a switch turned off stays off");
         // Old files with a typed Discord id still load.
         std::fs::write(&p, r#"{"discordAppId":"123"}"#).unwrap();
         assert_eq!(load(&p).discord_app_id, "123");

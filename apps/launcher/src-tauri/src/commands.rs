@@ -294,7 +294,8 @@ pub(crate) fn start_install(st: &AppState, game_id: &str, instance: Option<&str>
             }
             Ok((i.game.clone(), crate::instances::install_info(&i)))
         }
-        None => st.install(game_id).map(|i| (game_id.to_string(), i)).ok_or_else(|| "Not installed".to_string()),
+        // Also right after the launcher started, before its first scan finished (the last scan saved).
+        None => st.install_or_cached(game_id).map(|i| (game_id.to_string(), i)).ok_or_else(|| "Not installed".to_string()),
     }
 }
 
@@ -591,7 +592,7 @@ pub fn rel_inside(path: &Path, root: &Path) -> Option<String> {
 pub async fn open_map(app: AppHandle, game_id: String, profile: Option<String>, path: String) -> ActionResult {
     crate::bg::run(move || -> ActionResult {
         let st = tauri::Manager::state::<AppState>(&app);
-        let Some(install) = st.install(&game_id) else { return fail("Not installed") };
+        let Some(install) = st.install_or_cached(&game_id) else { return fail("Not installed") };
         open_map_in(&app, &st, game_id, profile, path, install, &[])
     })
     .await
@@ -930,6 +931,7 @@ pub struct SettingsPatch {
     pub default_game: Option<String>,
     pub play_from_home: Option<bool>,
     pub setup_done: Option<bool>,
+    pub mods_auto_update: Option<bool>,
     /// Sidebar pages to hide (the whole list; Home, Library and Mods are dropped).
     pub hidden_pages: Option<Vec<String>>,
 }
@@ -1000,6 +1002,9 @@ pub async fn save_settings(app: tauri::AppHandle, patch: SettingsPatch) -> Resul
             }
             if let Some(v) = patch.setup_done {
                 s.setup_done = Some(v);
+            }
+            if let Some(v) = patch.mods_auto_update {
+                s.mods_auto_update = v;
             }
             if let Some(v) = patch.hidden_pages {
                 s.hidden_pages = crate::settings::clean_hidden_pages(&v);

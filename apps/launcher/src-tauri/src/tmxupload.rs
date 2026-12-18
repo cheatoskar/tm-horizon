@@ -34,6 +34,8 @@ pub const MOD_PORTS: [u16; 5] = [27311, 27312, 27313, 27314, 27315];
 pub const HANDOVER_PORTS: [u16; 5] = [27321, 27322, 27323, 27324, 27325];
 /// Games with auto-upload.
 pub const GAMES: [&str; 5] = ["tmnf", "tmuf", "tmn-eswc", "tm-original", "tm-sunrise"];
+/// Version of the game switch (`gameSwitch` in the handover answer, `POST /v1/upload/switch` on the client bridge).
+pub const GAME_SWITCH_API: u32 = 1;
 /// At least this long between two uploads.
 pub const GAP_MS: u64 = 2_000;
 /// How long the game's autosave (no inputs, validable="0") waits for a full copy of the same run.
@@ -107,6 +109,9 @@ pub struct GameCfg {
     /// up to then has been handled (queued, uploaded or skipped). Saved, so after a restart (also a crash or a
     /// power loss, which skip any clean-exit code) the old files are not new again.
     pub scanned: u64,
+    /// The switch was turned off from the game (the TMX Upload module of the Horizon Client was switched off, see
+    /// `switch_from_game`). Only then may the game turn it on again; any change in TM Horizon clears it.
+    pub off_by_game: bool,
 }
 
 impl GameCfg {
@@ -759,6 +764,9 @@ pub fn handover_json(version: &str, uploading: bool, sites: &[String], last: Opt
         "version": version,
         "uploading": uploading,
         "sites": sites,
+        // The game may switch its own game's upload off over the client bridge (POST /v1/upload/switch, 0.5.8).
+        // The TMX Upload module only sends it to a TM Horizon that says so; older ones get the old hint.
+        "gameSwitch": GAME_SWITCH_API,
         "last": last.map(|h| serde_json::json!({ "at": h.at, "map": h.map, "site": h.site, "ok": h.result == "ok", "result": h.result, "detail": h.detail, "link": h.link })),
     })
     .to_string()
@@ -859,6 +867,8 @@ pub struct GameView {
     pub game: String,
     pub site: String,
     pub enabled: bool,
+    /// Off because the game's TMX Upload module was switched off.
+    pub off_by_game: bool,
     pub source: String,
     pub folder: Option<String>,
 }
@@ -1295,6 +1305,7 @@ pub fn status_of(i: &Inner, now: u64) -> Status {
                 game: g.to_string(),
                 site: site_of_game(g).unwrap_or("").into(),
                 enabled: i.cfg.enabled(g),
+                off_by_game: i.cfg.games.get(*g).is_some_and(|c| !c.enabled && c.off_by_game),
                 source: if mod_game(g) { "mod" } else { "folder" }.into(),
                 folder: i.folders.get(*g).map(|p| p.to_string_lossy().into_owned()),
             })
@@ -1528,16 +1539,23 @@ pub fn set_enabled(svc: &Service, game: &str, enabled: bool, confirm: bool) -> R
         }
         i.cfg.confirmed = true;
     }
+    switch_locked(&mut i, game, enabled, now_ms());
+    svc.save(&i);
+    Ok(())
+}
+
+/// One switch, with the lock held (not saved). Clears `off_by_game`: whoever switches last decides.
+fn switch_locked(i: &mut Inner, game: &str, enabled: bool, now: u64) {
     let g = i.cfg.games.entry(game.into()).or_default();
     if enabled && !g.enabled {
-        g.since = now_ms();
+        g.since = now;
     }
     g.enabled = enabled;
+    g.off_by_game = false;
     if !enabled {
         // Waiting jobs of that game go at once: dropped, not held. Held jobs would go up at the next switch-on,
         // maybe days later and from before that switch-on, which is what "off" must not do. Only an upload that is
         // on its way already finishes (the request is out).
-        let now = now_ms();
         let gone_now = |j: &Job| j.game == game && j.state != "uploading";
         let gone: Vec<Job> = i.queue.jobs.iter().filter(|j| gone_now(j)).cloned().collect();
         i.queue.jobs.retain(|j| !gone_now(j));
@@ -1550,8 +1568,63 @@ pub fn set_enabled(svc: &Service, game: &str, enabled: bool, confirm: bool) -> R
             i.cfg.add_history(history_of(&j, "skipped", SWITCHED_OFF, None, now));
         }
     }
-    svc.save(&i);
-    Ok(())
+}
+
+/// The switches that upload the replays of a running game, by the site code its Horizon Client reports
+/// (`tmn`, `tms`, `tmo`, `tmnf`, `tmuf`). TMUF names TMNF too: both share the replay folder and a Stadium run goes to
+/// tmnf.exchange while the TMNF switch is on, so "TMUF off" alone would still upload TMUF's Stadium runs. TMNF alone
+/// is enough for TMNF: with TMNF switched off no Stadium replay goes anywhere.
+pub fn games_of_game_site(site: &str) -> &'static [&'static str] {
+    match site {
+        "tmnf" => &["tmnf"],
+        "tmuf" => &["tmuf", "tmnf"],
+        "tmn" => &["tmn-eswc"],
+        "tms" => &["tm-sunrise"],
+        "tmo" => &["tm-original"],
+        _ => &[],
+    }
+}
+
+/// What a switch from the game did.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GameSwitch {
+    /// Launcher games whose switch moved.
+    pub changed: Vec<String>,
+    /// TM Horizon uploads this game's replays now (one of its switches is on).
+    pub uploading: bool,
+}
+
+/// The game's TMX Upload module was switched off (`on` false) or on again (`on` true), reported over the client
+/// bridge. Off: every switch of that game that is on goes off, like the player's own switch-off (waiting jobs
+/// dropped), and remembers that the game did it. On: only switches the game itself turned off come back, and only
+/// after the first-enable question was answered once; a switch the player turned off in TM Horizon stays off (the
+/// module then says "Turn it on in TM Horizon"). Nothing else can change here.
+pub fn switch_from_game(svc: &Service, site: &str, on: bool) -> Result<GameSwitch, String> {
+    let games = games_of_game_site(site);
+    if games.is_empty() {
+        return Err("unknown game".into());
+    }
+    let now = now_ms();
+    let mut i = svc.inner.lock().unwrap();
+    let mut changed = Vec::new();
+    for g in games {
+        let cur = i.cfg.games.get(*g).cloned().unwrap_or_default();
+        if !on && cur.enabled {
+            switch_locked(&mut i, g, false, now);
+            if let Some(c) = i.cfg.games.get_mut(*g) {
+                c.off_by_game = true;
+            }
+            changed.push(g.to_string());
+        } else if on && !cur.enabled && cur.off_by_game && i.cfg.confirmed {
+            switch_locked(&mut i, g, true, now);
+            changed.push(g.to_string());
+        }
+    }
+    if !changed.is_empty() {
+        svc.save(&i);
+    }
+    let uploading = games.iter().any(|g| i.cfg.enabled(g));
+    Ok(GameSwitch { changed, uploading })
 }
 
 // ------------------------------------------------------------------ Tauri glue
@@ -1842,6 +1915,16 @@ pub mod app {
         sync(&app);
         emit(&app);
         Ok(svc.status())
+    }
+
+    /// The game's TMX Upload module was switched off or on (client bridge, `POST /v1/upload/switch`).
+    pub fn game_switch<R: Runtime>(app: &AppHandle<R>, site: &str, on: bool) -> Result<GameSwitch, String> {
+        let r = switch_from_game(&app.state::<Service>(), site, on)?;
+        if !r.changed.is_empty() {
+            sync(app);
+            emit(app);
+        }
+        Ok(r)
     }
 
     #[tauri::command(async)]
@@ -3017,8 +3100,8 @@ mod tests {
         let mut c = Config::default();
         let v: serde_json::Value = serde_json::from_str(&handover_of(&c)).unwrap();
         assert_eq!((v["app"].as_str(), v["uploading"].as_bool(), v["sites"].as_array().map(|a| a.len())), (Some("tm-horizon"), Some(false), Some(0)));
-        c.games.insert("tm-original".into(), GameCfg { enabled: true, since: 1, scanned: 0 });
-        c.games.insert("tmnf".into(), GameCfg { enabled: false, since: 1, scanned: 0 });
+        c.games.insert("tm-original".into(), GameCfg { enabled: true, since: 1, scanned: 0, off_by_game: false });
+        c.games.insert("tmnf".into(), GameCfg { enabled: false, since: 1, scanned: 0, off_by_game: false });
         c.add_history(HistoryEntry { at: 1, game: "tm-original".into(), site: "original.tm-exchange.com".into(), map: "A".into(), time_ms: None, source: "folder".into(), result: "ok".into(), detail: "Uploaded".into(), link: None });
         let v: serde_json::Value = serde_json::from_str(&handover_of(&c)).unwrap();
         assert_eq!(v["uploading"], true);
@@ -3277,5 +3360,89 @@ mod tests {
         for n in 0..games.len() {
             assert!(seen(n).is_empty());
         }
+    }
+
+    // ------------------------------------------------------------ switched off in the game (0.5.8)
+
+    #[test]
+    fn the_game_switches_its_own_game_off_and_only_its_own_offs_back_on() {
+        let (_t, s) = svc();
+        let (_inst, dirs) = legacy_setup(&s, "tm-original");
+        set_enabled(&s, "tm-original", true, true).unwrap();
+        set_enabled(&s, "tm-sunrise", true, true).unwrap();
+        std::fs::write(dirs[0].join("G.Replay.Gbx"), run("UG", 11_000)).unwrap();
+        assert_eq!(s.scan_legacy(now_ms() + 5_000), 1);
+        // Off from Original's module: that switch only, its waiting job goes like at the player's switch-off.
+        let r = switch_from_game(&s, "tmo", false).unwrap();
+        assert_eq!(r, GameSwitch { changed: vec!["tm-original".into()], uploading: false });
+        {
+            let i = s.inner.lock().unwrap();
+            assert!(i.queue.jobs.is_empty());
+            assert_eq!(i.cfg.history[0].detail, SWITCHED_OFF);
+        }
+        let st = s.status();
+        let view = |g: &str| st.games.iter().find(|v| v.game == g).cloned().unwrap();
+        assert!(!view("tm-original").enabled && view("tm-original").off_by_game, "shown as off in the game");
+        assert!(view("tm-sunrise").enabled && !view("tm-sunrise").off_by_game);
+        let saved = load_config(&s.cfg_path);
+        assert!(!saved.enabled("tm-original") && saved.games["tm-original"].off_by_game, "saved at once");
+        let v: serde_json::Value = serde_json::from_str(&handover_of(&saved)).unwrap();
+        assert_eq!(v["sites"], serde_json::json!(["sunrise.tm-exchange.com"]), "the module's next look says off");
+        assert_eq!(v["gameSwitch"], GAME_SWITCH_API);
+        // Off again: nothing to do. On again from the game: back on, only replays from now on count.
+        assert_eq!(switch_from_game(&s, "tmo", false).unwrap(), GameSwitch { changed: vec![], uploading: false });
+        let before = now_ms();
+        assert_eq!(switch_from_game(&s, "tmo", true).unwrap(), GameSwitch { changed: vec!["tm-original".into()], uploading: true });
+        let c = load_config(&s.cfg_path);
+        assert!(c.enabled("tm-original") && !c.games["tm-original"].off_by_game && c.games["tm-original"].since >= before);
+        // Switched off by the player in TM Horizon: the game cannot turn it on.
+        set_enabled(&s, "tm-original", false, false).unwrap();
+        assert_eq!(switch_from_game(&s, "tmo", true).unwrap(), GameSwitch { changed: vec![], uploading: false });
+        // Off from the game, then the player switches it in TM Horizon: the mark is gone, the player decided.
+        set_enabled(&s, "tm-original", true, false).unwrap();
+        switch_from_game(&s, "tmo", false).unwrap();
+        set_enabled(&s, "tm-original", true, false).unwrap();
+        set_enabled(&s, "tm-original", false, false).unwrap();
+        assert!(!s.status().games.iter().any(|g| g.off_by_game));
+        assert_eq!(switch_from_game(&s, "tmo", true).unwrap().changed, Vec::<String>::new());
+        // Never switched on: the game turns nothing on (no first-enable question skipped), unknown codes are refused.
+        assert_eq!(switch_from_game(&s, "tmn", true).unwrap(), GameSwitch { changed: vec![], uploading: false });
+        assert!(!s.status().games.iter().any(|g| g.game == "tmn-eswc" && g.enabled));
+        assert!(switch_from_game(&s, "tm2020", false).is_err());
+        assert!(switch_from_game(&s, "", true).is_err());
+    }
+
+    #[test]
+    fn tmuf_off_in_the_game_also_stops_its_stadium_runs() {
+        let (_t, s) = svc();
+        set_enabled(&s, "tmnf", true, true).unwrap();
+        set_enabled(&s, "tmuf", true, true).unwrap();
+        // TMNF's module: TMNF only (with TMNF switched off no Stadium replay goes anywhere).
+        assert_eq!(switch_from_game(&s, "tmnf", false).unwrap().changed, vec!["tmnf".to_string()]);
+        assert!(s.inner.lock().unwrap().cfg.enabled("tmuf"));
+        assert_eq!(switch_from_game(&s, "tmnf", true).unwrap().changed, vec!["tmnf".to_string()]);
+        // TMUF's module: both, else its Stadium runs would still go to tmnf.exchange.
+        let r = switch_from_game(&s, "tmuf", false).unwrap();
+        assert_eq!(r, GameSwitch { changed: vec!["tmuf".into(), "tmnf".into()], uploading: false });
+        assert_eq!(switch_from_game(&s, "tmuf", true).unwrap().changed, vec!["tmuf".to_string(), "tmnf".to_string()]);
+        // A TMUF-only player: TMNF is left as it was (never on stays never on, so TMUF's Stadium fallback keeps working
+        // when TMUF is switched on again).
+        let (_t2, s2) = svc();
+        set_enabled(&s2, "tmuf", true, true).unwrap();
+        assert_eq!(switch_from_game(&s2, "tmuf", false).unwrap().changed, vec!["tmuf".to_string()]);
+        let c = s2.inner.lock().unwrap().cfg.clone();
+        assert!(!c.games.contains_key("tmnf") && !c.switched_off("tmnf"));
+    }
+
+    #[test]
+    fn a_config_from_before_the_game_switch_still_loads() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("tmx-upload.json");
+        std::fs::write(&p, r#"{"confirmed":true,"games":{"tmnf":{"enabled":true,"since":5,"scanned":7}},"modKey":"","history":[],"done":[],"logins":[]}"#).unwrap();
+        let c = load_config(&p);
+        assert!(c.enabled("tmnf") && !c.games["tmnf"].off_by_game && c.games["tmnf"].scanned == 7);
+        // and the new field is written in camelCase (older launchers ignore it)
+        save_config(&p, &c).unwrap();
+        assert!(std::fs::read_to_string(&p).unwrap().contains("\"offByGame\": false"));
     }
 }

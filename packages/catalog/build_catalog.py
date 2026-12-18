@@ -92,6 +92,8 @@ e("tm-vibrant-shaders", "TM Vibrant Shaders", "mod", ["tmnf", "tmuf", "eswc", "t
   "Post-processing shader pack with presets and in-game menu.", "cheatoskar", "en", "install/update from GitHub releases", "local repo README (https://github.com/cheatoskar/TM-Vibrant-Shaders)")
 e("tmfoxr", "TrackMania Forever OpenXR (TMFOXR)", "mod", ["tmuf"], "https://github.com/jiink/TrackManiaForeverOpenXR", None,
   "OpenXR VR support for TrackMania Forever.", "jiink", "en", "install/update from GitHub releases", "https://github.com/jiink/TrackManiaForeverOpenXR (found via GitHub API repo list of jiink)")
+e("blockmover", "BlockMover", "mod", ["tmnf"], "https://github.com/Timdz42/BlockMover", None,
+  "Track editor mod: move, rotate and copy blocks live, save blueprints (.tmgroup), F3 overlay. Needs TMLoader, TMUnlimiter and CoreMod.", "tim.dz (Timdz42)", "en", "install/update from GitHub releases", "https://github.com/Timdz42/BlockMover (README, release v.1.2.4 asset BlockMover.zip)")
 e("openplanet", "Openplanet", "mod", TM2 + ["sm-storm", "tm2020", "turbo"], "https://openplanet.dev/", None,
   "Plugin platform for Trackmania (2020), Turbo and ManiaPlanet titles.", "Openplanet team (codecat)", "en", "detect install, link to downloads", "https://openplanet.dev/plugins")
 e("openplanet-plugins", "Openplanet plugin site", "mod", TM2 + ["sm-storm", "tm2020", "turbo"], "https://openplanet.dev/plugins", None,

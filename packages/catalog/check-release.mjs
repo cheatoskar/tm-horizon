@@ -1,6 +1,7 @@
 // Release check of the catalog against release-policy.json (rules: docs/legal/permissions.md). After the policy
 // is applied (hide, linkOnly), an entry the launcher shows must not
-//   - install from anywhere but a GitHub repository listed in installLicences (OSI licence or my own),
+//   - install from anywhere but a GitHub repository listed in installLicences (OSI licence or my own) or in
+//     authorReleases (no licence, the author publishes the release files for players; downloaded, never mirrored),
 //   - describe a copy-protection workaround (StarForce bypass, no-CD, crack).
 // No entry at all (hidden ones included, the whole catalog is public source) may link a personal file share
 // (Google Drive, Yandex Disk, Mega, MediaFire, Dropbox, OneDrive/SharePoint, Discord attachments) as its page,
@@ -33,7 +34,7 @@ export function checkRelease(catalog, policy) {
   const removed = new Set(policy.removed ?? []);
   for (const id of removed) if (ids.has(id)) out.push(`${id}: removed from the catalog for good (policy.removed); take it out again`);
   for (const k of ['hide', 'linkOnly', 'noShowcase']) for (const id of Object.keys(policy[k] ?? {})) if (!ids.has(id) && !removed.has(id)) out.push(`policy.${k}: unknown id ${id}`);
-  const allowed = new Set(Object.keys(policy.installLicences ?? {}).map((r) => r.toLowerCase()));
+  const allowed = new Set([...Object.keys(policy.installLicences ?? {}), ...Object.keys(policy.authorReleases ?? {})].map((r) => r.toLowerCase()));
   for (const e of catalog.entries) {
     for (const u of [e.url, ...(e.urls ?? []), e.installSpec?.download?.url].filter(Boolean)) if (isShareUrl(u)) out.push(`${e.id}: links a file share (${hostOf(u)})`);
     if (e.id in (policy.hide ?? {})) continue;
@@ -51,7 +52,7 @@ export function checkRelease(catalog, policy) {
       repo = m ? m[1] : null;
       if (!repo) { out.push(`${e.id}: installs from ${hostOf(d.url) || d.url} (not a GitHub release)`); continue; }
     }
-    if (repo && !allowed.has(repo.toLowerCase())) out.push(`${e.id}: installs from ${repo}, which is not in installLicences`);
+    if (repo && !allowed.has(repo.toLowerCase())) out.push(`${e.id}: installs from ${repo}, which is neither in installLicences nor in authorReleases`);
   }
   return out;
 }

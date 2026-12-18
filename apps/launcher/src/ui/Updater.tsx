@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { RefreshCw, RotateCcw, Download, X, Sparkles, Newspaper } from 'lucide-react';
-import { isNative } from '../data/backend';
+import { backend, isNative } from '../data/backend';
 import { go, useHubState } from '../state';
 import { useI18n, useT, tr, fmtDate } from '../i18n';
 import { Markdown } from './Markdown';
@@ -280,6 +280,7 @@ export function UpdatePanel() {
   const [info, setInfo] = useState<UpdateInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
+  const [modsAuto, setModsAuto] = useState(() => backend.info?.()?.settings.modsAutoUpdate !== false);
   const { phase } = useStore();
 
   useEffect(() => { if (isNative) invoke<UpdateInfo>('update_status').then(setInfo).catch(() => {}); }, []);
@@ -332,6 +333,14 @@ export function UpdatePanel() {
       <div className="setrow">
         <div className="grow"><b>{t('upd.auto')}</b><div className="dim small setnote">{t('upd.autoNote')}</div></div>
         <Toggle on={info.auto} label={t('upd.auto')} onChange={() => save(info.channel, info.atStart, !info.auto)} />
+      </div>
+      <div className="setrow">
+        <div className="grow"><b>{t('upd.modsAuto')}</b><div className="dim small setnote">{t('upd.modsAutoNote')}</div></div>
+        <Toggle on={modsAuto} label={t('upd.modsAuto')} onChange={() => {
+          const v = !modsAuto;
+          setModsAuto(v);
+          backend.saveSettings?.({ modsAutoUpdate: v }).catch((e) => { setModsAuto(!v); hub.toast({ message: String(e), ok: false }); });
+        }} />
       </div>
       <div className="setrow">
         <div className="grow dim small">{line}</div>

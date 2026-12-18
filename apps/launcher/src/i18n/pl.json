@@ -1224,6 +1224,7 @@
   "tmxup.toggle": "Wysyłaj nowe rekordy osobiste na TMX",
   "tmxup.srcMod": "Mod 100% TMX lub folder replayów",
   "tmxup.srcFolder": "Folder replayów / Horizon Client",
+  "tmxup.offByGame": "Wyłączone w grze",
   "tmxup.bridge": "Mod 100% TMX",
   "tmxup.bridge.off": "wyłączony",
   "tmxup.bridge.noGame": "nie działa",

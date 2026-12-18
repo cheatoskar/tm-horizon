@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.5.8 "Launcher Preview" (2026-12-18)
+
+Windows, plus Linux experimental (AppImage built on Ubuntu 22.04, Arch package), built with
+`TMHUB_RELEASE_PREVIEW=1`. Release text: `docs/release/notes-0.5.8.md`.
+
+- Auto-update on by default: Settings > Updates has "Auto-update mods" (on, also for settings files from before). At start,
+  after the fresh mod index, TMLoader mods that are switched on and not pinned in a profile and have a newer download are
+  updated, then the Horizon Client in TMLoader. Skipped while TMLoader or the game runs; only successes show a note. Catalog
+  mods: auto-update is on for new installs of everything TM Horizon can update itself (GitHub release with an asset pattern,
+  hub projects), still off for fixed links and never for `dinput8.dll` loaders. Existing install records keep their switch.
+- Horizon Client update on the Forever card: one progress line (download with MB and percent, then "Updated to x" or the error
+  with Retry), no profile choice (profiles with the client on run the newest version, pinned profiles stay and are named), and
+  the History records only the new version folder instead of hashing and copying every old version (about 900 MB here, the
+  minutes-long part).
+- Mod catalog: BlockMover (Timdz42, TMNF track editor, needs TMLoader and TMUnlimiter). Tags like `v.1.2.4` count as 1.2.4.
+- TMLoader servers: TM Horizon also reads the author-run servers of Cinemania, LouisMod, Twinkie, TMFLiveReplay and ForeverRPC
+  next to Always Official.
+- Mods from GitHub repositories without a licence whose authors publish the release for players (`authorReleases` in
+  release-policy.json; BlockMover, Shweetz's TMInterface plugins) install on the player's click from the author's release.
+  The hub never mirrors them; the hub import keeps them link only.
+- Sidebar Mods always opens the mod list (search and filters kept). After Back from a mod opened from Home or a game page it
+  reopened that mod page.
+- Play and Open map work right after the start: before the first scan they use the last saved scan (and check the folder still
+  exists) instead of saying "Not installed" for up to 40 s on a busy PC.
+- Recommended: Highlands is no longer offered when it is installed. Before the first scan the backend had no snapshot, so it
+  never counted as done; the card now waits for the backend and asks again after a new scan.
+- Installations: "Make default" stays on the default folder too, greyed, so every row has the same layout.
+- Primary buttons and Play: accent outline and accent text, the accent fill on hover (my pick from four candidates). Off
+  buttons get a grey edge, keyboard focus a ring.
+- TMX upload: switching the TMX Upload module off in the game switches TM Horizon's upload for that game off too (tester
+  report: "when disabling tmx upload (toggled off) the feature is still on"). The module's switch only stopped the module, and
+  TM Horizon kept uploading the game's replays from the replay folder. Horizon Client's TMX Upload 0.1.3 now tells TM Horizon
+  over the client bridge it is already paired with (`POST /v1/upload/switch`, key and loopback as before, refused with an
+  `Origin` header, only for the paired game). Settings shows "Off in the game" under the switch. Switching the module on
+  again turns back on only what the game turned off; a switch turned off in TM Horizon stays off. TMUF off also turns TMNF off
+  while it is on (shared replay folder, Stadium runs go to TMNF-X). The handover answer says `"gameSwitch": 1`, so older
+  modules and older TM Horizons keep the old behaviour. Needs the TMX Upload module from the next Horizon Client.
+
 ## 0.5.7 "Launcher Preview" (2026-12-10)
 
 Windows, plus Linux experimental (AppImage built on Ubuntu 22.04, Arch package), built with

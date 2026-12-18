@@ -36,7 +36,9 @@ t('171 projects in the index, 171 visible, same ids as bundled; removed entries 
     assert.ok(!byId.has(id), id);
     assert.ok(payload.withdrawn.includes(id), id);
   }
-  assert.deepEqual([...byId.keys()].sort(), bundled.map((e: { id: string }) => e.id).sort());
+  // Catalog entries added after seq 19: bundled, but only listed once the hub index carries them.
+  const addedLater = new Set(['blockmover']);
+  assert.deepEqual([...byId.keys()].sort(), bundled.map((e: { id: string }) => e.id).filter((id: string) => !addedLater.has(id)).sort());
 });
 
 t('withdrawn and hidden ids stay out', () => {

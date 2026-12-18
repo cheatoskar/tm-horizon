@@ -27,9 +27,16 @@ if (!servers.length) {
     'https://home.koyaanis.com/modloader/',
   ];
 }
-// Always Official has its own server (see its README); the launcher reads it too (modindex.rs EXTRA_SERVERS).
-const AO = 'https://bigbang1112.github.io/always-official/modloader/';
-if (!servers.some((s) => s.replace(/\/+$/, '').toLowerCase() === AO.replace(/\/+$/, ''))) servers.push(AO);
+// Mods on their authors' own servers (see their READMEs); the launcher reads them too (modindex.rs EXTRA_SERVERS).
+const EXTRA = [
+  'https://bigbang1112.github.io/always-official/modloader/',
+  'https://raw.githubusercontent.com/mediocre-q/Cinemania/master/modloader/',
+  'https://louish03.github.io/LouisMod/',
+  'https://twinkietweaks.github.io/modloader/',
+  'https://raw.githubusercontent.com/AroPix/TMFLiveReplay/master/modloader/',
+  'https://raw.githubusercontent.com/AroPix/ForeverRPC/master/modloader/',
+];
+for (const x of EXTRA) if (!servers.some((s) => s.replace(/\/+$/, '').toLowerCase() === x.replace(/\/+$/, '').toLowerCase())) servers.push(x);
 
 const semverKey = (v) => {
   const m = /^(\d+)\.(\d+)\.(\d+)(.*)$/.exec(v) || [];

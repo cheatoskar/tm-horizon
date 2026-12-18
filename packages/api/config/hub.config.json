@@ -12,7 +12,12 @@
       "https://fullspeed.mooo.com/modloader/",
       "https://cheatoskar.github.io/TM-Vibrant-Shaders/modloader/",
       "https://home.koyaanis.com/modloader/",
-      "https://bigbang1112.github.io/always-official/modloader/"
+      "https://bigbang1112.github.io/always-official/modloader/",
+      "https://raw.githubusercontent.com/mediocre-q/Cinemania/master/modloader/",
+      "https://louish03.github.io/LouisMod/",
+      "https://twinkietweaks.github.io/modloader/",
+      "https://raw.githubusercontent.com/AroPix/TMFLiveReplay/master/modloader/",
+      "https://raw.githubusercontent.com/AroPix/ForeverRPC/master/modloader/"
     ],
     "indexTtlMinutes": 30,
     "hashLatestOnly": true,

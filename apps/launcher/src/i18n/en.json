@@ -1210,6 +1210,7 @@
   "tmxup.toggle": "Upload new personal bests to TMX",
   "tmxup.srcMod": "100% TMX mod or replay folder",
   "tmxup.srcFolder": "Replay folder / Horizon Client",
+  "tmxup.offByGame": "Off in the game",
   "tmxup.bridge": "100% TMX mod",
   "tmxup.bridge.off": "off",
   "tmxup.bridge.noGame": "not running",

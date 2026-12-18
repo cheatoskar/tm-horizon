@@ -4,8 +4,8 @@
 // (logic, tests) and horizoncmds.rs (commands). Nothing is written before the user confirmed a
 // dialog that lists every file; any dinput8.dll is backed up first and can be put back.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { AlertTriangle, ArchiveRestore, ChevronRight, Copy, Download, FlaskConical, FolderOpen, Layers, Loader2, Palette, Play, RefreshCw, ShieldOff, Trash2 } from 'lucide-react';
-import { backend, isNative, type ActionResult, type HhCatalog, type HhLog, type HhPlan, type HhPlugin, type HhSource, type HhStatus, type HhTarget, type HhTmlPlan, type HhTmlStatus, type HhWhere, type HhBackup } from '../data/backend';
+import { AlertTriangle, ArchiveRestore, Check, ChevronRight, Copy, Download, FlaskConical, FolderOpen, Layers, Loader2, Palette, Play, RefreshCw, ShieldOff, Trash2, X } from 'lucide-react';
+import { backend, isNative, type ActionResult, type HhCatalog, type HhLog, type HhPlan, type HhPlugin, type HhSource, type HhStatus, type HhTarget, type HhTmlPlan, type HhTmlProgress, type HhTmlStatus, type HhWhere, type HhBackup } from '../data/backend';
 import { go, tmlName, useHubState } from '../state';
 import { fmtStamp, trOr, useI18n, useT } from '../i18n';
 import { Modal } from './Modal';
@@ -467,6 +467,10 @@ export function HorizonForeverCard({ g, profile }: { g: GameView; profile: Profi
   const [open, setOpen] = useOpen(g.id);
   const [adv, setAdv] = useState(false);
   const [look, setLook] = useState<{ first: boolean; profile: string | null } | null>(null);
+  /** The running (or last) download / update, shown under the card's row until closed. */
+  const [prog, setProg] = useState<HhTmlProgress | null>(null);
+  const follow = (p: HhTmlProgress) => setProg((x) => ({ ...p, version: p.version ?? x?.version ?? null }));
+  const started: HhTmlProgress = { step: 'check', received: 0, total: null, version: null, message: null };
   const [n, setN] = useState(0);
   const reload = () => setN((x) => x + 1);
   const flip = useModuleSwitch((id, on) => setSt((s) => withSwitch(s, id, on)));
@@ -478,8 +482,24 @@ export function HorizonForeverCard({ g, profile }: { g: GameView; profile: Profi
   const done = (r: ActionResult) => { hub.toast(r); setBusy(null); reload(); };
   const prepare = async () => {
     setBusy('install');
-    try { setPlan(await h.tmlPrepare()); setPick(pname ? [pname] : []); } catch (e) { hub.toast({ ok: false, message: String(e) }); }
+    setProg(started);
+    const off = h.onTmlProgress?.(follow) ?? (() => {});
+    try { setPlan(await h.tmlPrepare()); setPick(pname ? [pname] : []); setProg(null); } catch (e) { setProg({ ...started, step: 'failed', message: String(e) }); hub.toast({ ok: false, message: String(e) }); }
+    off();
     setBusy(null);
+  };
+  // An update needs no choice: every profile with the client on runs the newest installed version.
+  const update = async () => {
+    if (!h.tmlUpdate) { void prepare(); return; }
+    setBusy('update');
+    setProg({ ...started, version: st.source.tmlVersion ?? null });
+    const off = h.onTmlProgress?.(follow) ?? (() => {});
+    const r = await h.tmlUpdate();
+    off();
+    setProg((x) => ({ ...started, step: r.ok ? 'done' : 'failed', version: x?.version ?? st.source.tmlVersion ?? null, message: r.message }));
+    hub.toast(r);
+    setBusy(null);
+    reload();
   };
   const plugin = async (kind: 'install' | 'remove' | 'toggle', p: HhPlugin) => {
     if (kind === 'toggle') { flip(where, p); return; }
@@ -515,11 +535,12 @@ export function HorizonForeverCard({ g, profile }: { g: GameView; profile: Profi
         </>}
         update={<>
           {installed && on && !!h.lookGet && versionAtLeast(st.installed[st.installed.length - 1]) && <button className="btn ghost sm" disabled={!!busy} onClick={() => setLook({ first: false, profile: pname })} title={t('hcs.lookTip')}><Palette size={14} /><span className="hh-lbl">{t('hcs.look')}</span></button>}
-          {installed && st.update ? <button className="btn primary sm" disabled={!!busy || !st.source.tmlVersion} onClick={prepare} title={t('hh.updateTo', { v: st.source.tmlVersion ?? '' })}><RefreshCw size={14} /><span className="hh-lbl">{t('common.update')}</span></button> : null}
+          {installed && (st.update || busy === 'update') ? <button className="btn primary sm" disabled={!!busy || !st.source.tmlVersion} onClick={update} title={t('hh.updateTo', { v: st.source.tmlVersion ?? '' })}>{busy === 'update' ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}<span className="hh-lbl">{t('common.update')}</span></button> : null}
         </>}
         toggle={<Toggle on={installed && on} busy={busy === 'install' || busy === 'tick' || busy === 'remove'} disabled={noSwitch}
           title={!st.tmloader ? t('hh.tmlNone') : installed && !pname ? t('hh.pickProfile') : undefined}
           label={pname ? t('hh.tmlOnIn', { profile: pname }) : t('hh.title')} onChange={onSwitch} />} />
+      {prog && <TmlProgressLine p={prog} update={installed} busy={!!busy} onClose={() => setProg(null)} onRetry={installed ? update : prepare} />}
       {open && (
         <div className="hh-body">
           {!st.tmloader && <p className="dim small">{t('hh.tmlNone')}</p>}
@@ -572,6 +593,32 @@ export function HorizonForeverCard({ g, profile }: { g: GameView; profile: Profi
         </Modal>
       )}
     </section>
+  );
+}
+
+const mb = (n: number) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0);
+
+/** One line under the Forever card while the client downloads, installs or updates, and its result. */
+function TmlProgressLine({ p, update, busy, onClose, onRetry }: { p: HhTmlProgress; update: boolean; busy: boolean; onClose: () => void; onRetry: () => void }) {
+  const t = useT();
+  const pct = p.step === 'download' && p.total ? Math.min(100, Math.round((p.received / p.total) * 100)) : null;
+  const text = p.step === 'check' ? t('hh.progCheck')
+    : p.step === 'download' ? (p.total ? t('hh.progDownload', { got: mb(p.received), total: mb(p.total) }) : t('hh.progDownloadNoTotal', { got: mb(p.received) }))
+    : p.step === 'install' ? t('hh.progInstall', { v: p.version ?? '' })
+    : p.step === 'done' ? t('hh.progDone', { v: p.version ?? '' })
+    : update ? t('hh.progFailed') : t('hh.progFailedDownload');
+  const end = p.step === 'done' || p.step === 'failed';
+  return (
+    <div className={'hh-prog ' + p.step} role="status" aria-live="polite">
+      <span className="hh-prog-ico">{p.step === 'done' ? <Check size={14} /> : p.step === 'failed' ? <AlertTriangle size={14} /> : <Loader2 size={14} className="spin" />}</span>
+      <div className="grow min0">
+        <div className="hh-prog-text"><span>{text}</span>{pct !== null && <span className="dim">{pct} %</span>}</div>
+        {!end && <div className={'hh-prog-bar' + (pct === null ? ' busy' : '')}><i style={pct === null ? undefined : { width: pct + '%' }} /></div>}
+        {end && p.message && <div className="dim small ellip" title={p.message}>{p.message}</div>}
+      </div>
+      {p.step === 'failed' && <button className="btn ghost sm" disabled={busy} onClick={onRetry}><RefreshCw size={14} /> {t('hh.progRetry')}</button>}
+      {end && <button className="btn icon tiny" aria-label={t('common.close')} title={t('common.close')} onClick={onClose}><X size={14} /></button>}
+    </div>
   );
 }
 

@@ -32,7 +32,21 @@ export interface ImportSummary {
 }
 
 /** packages/catalog/release-policy.json (launcher licence rules): hide = not listed, linkOnly = no direct download, noShowcase = no seed showcase. */
-export interface ReleasePolicy { hide?: Record<string, string>; linkOnly?: Record<string, string>; noShowcase?: Record<string, string> }
+export interface ReleasePolicy { hide?: Record<string, string>; linkOnly?: Record<string, string>; noShowcase?: Record<string, string>; authorReleases?: Record<string, string> }
+
+/** authorReleases (GitHub repositories without a licence): launchers download them from the author's release, the hub
+ * never copies them, so on the hub they are link only (no installs, no sources). */
+export function hubPolicy(policy: ReleasePolicy, entries: CatalogEntry[]): ReleasePolicy {
+  const repos = new Set(Object.keys(policy.authorReleases ?? {}).map((r) => r.toLowerCase()));
+  if (!repos.size) return policy;
+  const linkOnly = { ...(policy.linkOnly ?? {}) };
+  for (const e of entries) {
+    const d = e.installSpec?.download as { github?: string | null; url?: string | null } | undefined;
+    const repo = d?.github ?? /^https:\/\/github\.com\/([^/]+\/[^/]+)\/releases\/download\//i.exec(d?.url ?? '')?.[1];
+    if (repo && repos.has(repo.toLowerCase())) linkOnly[e.id] ??= 'author release without a licence: no hub copy';
+  }
+  return { ...policy, linkOnly };
+}
 
 /** The catalog entry as public launcher builds show it (apps/launcher/src/data/releasePolicy.ts), or null when hidden. */
 export function applyPolicy(e: CatalogEntry, policy: ReleasePolicy): CatalogEntry | null {
@@ -52,7 +66,7 @@ export async function importCatalog(ctx: Ctx, opts: { crawl?: boolean; catalogPa
   // The release policy next to the catalog (absent on older branches: nothing hidden). null: no policy.
   let policy: ReleasePolicy = {};
   const policyPath = opts.policyPath === undefined ? join(dirname(catalogPath), 'release-policy.json') : opts.policyPath;
-  if (policyPath && existsSync(policyPath)) policy = JSON.parse(readFileSync(policyPath, 'utf8')) as ReleasePolicy;
+  if (policyPath && existsSync(policyPath)) policy = hubPolicy(JSON.parse(readFileSync(policyPath, 'utf8')) as ReleasePolicy, catalog.entries);
   const noShowcase = (id: string) => !!policy.noShowcase && id in policy.noShowcase;
   let tmlMods: Mod[] = [];
   try { tmlMods = (JSON.parse(readFileSync(modsPath, 'utf8')) as { mods: Mod[] }).mods; } catch { /* optional */ }
