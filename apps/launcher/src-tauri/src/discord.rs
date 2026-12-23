@@ -199,6 +199,7 @@ pub fn game_name(game_id: &str) -> &'static str {
         "tmn-eswc" => "TrackMania Nations ESWC",
         "tm2020" => "Trackmania",
         "tm-turbo" => "Trackmania Turbo",
+        "opentmf" => "OpenTMF",
         "tm-sunrise" => "TrackMania Sunrise",
         "tm-original" => "TrackMania Original",
         "maniaplanet" => "ManiaPlanet",
@@ -371,6 +372,8 @@ pub fn process_names(game_id: &str, exe: Option<&str>) -> Vec<String> {
         "tm-turbo" => vec!["trackmaniaturbo.exe".into()],
         "tm-sunrise" => vec!["tmsunrise.exe".into()],
         "tm-original" => vec!["tmoriginal.exe".into(), "trackmania.exe".into()],
+        // The game itself: its launcher (the exe TM Horizon starts) stays open and is no play time.
+        crate::opentmf::GAME => return vec!["tmf-client.exe".into()],
         g if crate::launch::title_id(g).is_some() => vec!["maniaplanet.exe".into()],
         _ => vec![],
     };

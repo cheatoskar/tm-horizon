@@ -320,6 +320,10 @@ pub fn tail(p: &Path, max: u64) -> String {
     }
 }
 
+/// Held by the tests that start a ping: one of them counts every ping.exe on the PC.
+#[cfg(test)]
+pub(crate) static PING_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -334,6 +338,7 @@ mod tests {
 
     #[test]
     fn spawn_kill_and_log() {
+        let _one = PING_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let t = tempfile::tempdir().unwrap();
         let (prog, args) = sleeper();
         let log = t.path().join("console.log");
@@ -353,6 +358,7 @@ mod tests {
     #[test]
     fn job_kills_grandchildren() {
         // cmd starts ping as its own child; ending the job ends both
+        let _one = PING_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let t = tempfile::tempdir().unwrap();
         let log = t.path().join("c.log");
         let args = vec!["/c".to_string(), "ping -n 60 127.0.0.1".to_string()];

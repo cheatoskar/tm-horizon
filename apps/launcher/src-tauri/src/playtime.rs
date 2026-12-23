@@ -185,7 +185,7 @@ pub fn take_hint(hints: &mut Vec<Hint>, name: &str, now: u64) -> Option<Hint> {
 }
 
 /// Exe names the watcher looks for (lower case).
-pub const GAME_EXES: [&str; 7] = ["tmforever.exe", "tmnationseswc.exe", "tmsunrise.exe", "tmoriginal.exe", "trackmania.exe", "trackmaniaturbo.exe", "maniaplanet.exe"];
+pub const GAME_EXES: [&str; 8] = ["tmforever.exe", "tmnationseswc.exe", "tmsunrise.exe", "tmoriginal.exe", "trackmania.exe", "trackmaniaturbo.exe", "maniaplanet.exe", "tmf-client.exe"];
 
 /// Game id of an exe that is in no known copy (moved, or a folder the scan has not seen).
 pub fn game_of_name(name: &str, forever_default: &str) -> Option<String> {
@@ -197,6 +197,7 @@ pub fn game_of_name(name: &str, forever_default: &str) -> Option<String> {
         "trackmania.exe" => "tm2020".into(),
         "trackmaniaturbo.exe" => "tm-turbo".into(),
         "maniaplanet.exe" => "maniaplanet".into(),
+        "tmf-client.exe" => crate::opentmf::GAME.into(),
         _ => return None,
     })
 }

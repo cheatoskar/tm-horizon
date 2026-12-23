@@ -8,6 +8,7 @@ import { currentIndex, rebuildIndex } from './services/hubindex.ts';
 import { pollTick } from './services/serverpoll.ts';
 import { removeLongOffline } from './services/gameservers.ts';
 import { discoverTick } from './services/discover-github.ts';
+import { checkOpentmf } from './sources/opentmf.ts';
 
 const cfg = loadConfig();
 const ctx = await createCtx(cfg);
@@ -20,7 +21,10 @@ const tick = async () => {
   busy = true;
   try {
     await publishDue(ctx);
-    if (cfg.CRAWLER) await crawlTick(ctx);
+    if (cfg.CRAWLER) {
+      await crawlTick(ctx);
+      if ((await checkOpentmf(ctx)).changed) await rebuildIndex(ctx);
+    }
     await discoverTick(ctx); // no-op unless DISCOVER_GITHUB=1
   } catch (e) {
     console.error('[hub] job failed', e);

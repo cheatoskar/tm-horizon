@@ -72,6 +72,8 @@ pub struct Games {
     pub turbo_ds: Installs,
     #[serde(rename = "tm-wii")]
     pub wii: Installs,
+    /// OpenTMF (filled after the scan from its own install.json, opentmf.rs).
+    pub opentmf: Installs,
 }
 
 #[derive(Debug, Clone, Serialize)]

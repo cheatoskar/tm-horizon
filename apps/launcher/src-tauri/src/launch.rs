@@ -187,6 +187,8 @@ pub enum Family {
     Classic,
     /// Console games: the emulator exe with the dump (consoles.rs).
     Console,
+    /// OpenTMF: its own launcher (settings, mods, updates, Play), opentmf.rs.
+    OpenTmf,
 }
 
 pub fn family(game_id: &str) -> Option<Family> {
@@ -197,6 +199,7 @@ pub fn family(game_id: &str) -> Option<Family> {
         "tm-turbo" => Family::Turbo,
         "tm-original" | "tm-sunrise" => Family::Legacy,
         "tm-2003" => Family::Classic,
+        "opentmf" => Family::OpenTmf,
         g if crate::consoles::is_console(g) => Family::Console,
         g if title_id(g).is_some() => Family::ManiaPlanet,
         _ => return None,
@@ -301,6 +304,9 @@ pub fn plan_launch(p: &PlanInput) -> Result<LaunchTarget, String> {
             }
             LaunchTarget::Exe { exe: exe_of(i)?, args: i.extra_args.iter().map(Arg::plain).collect(), cwd: PathBuf::from(exe_of(i)?).parent().map(Path::to_path_buf) }
         }
+        // No network play yet, so no join link.
+        Family::OpenTmf if p.join.is_some() => return Err("OpenTMF has no online play yet".into()),
+        Family::OpenTmf => LaunchTarget::Exe { exe: exe_of(i)?, args: vec![], cwd: cwd_of(i) },
         Family::Tm2020 | Family::Turbo | Family::Legacy | Family::Classic => match &i.launch {
             Some(url) => LaunchTarget::Url { url: url.clone() },
             None => LaunchTarget::Exe { exe: exe_of(i)?, args: vec![], cwd: cwd_of(i) },
@@ -497,7 +503,7 @@ pub fn plan_open_map_with(p: &PlanInput, map: &Path, sw: &ExeSwitches) -> Result
             args.push(Arg::raw(format!("/file=\"{file}\"")));
             MapPlan { target: LaunchTarget::Exe { exe: exe_of(i)?, args, cwd: cwd_of(i) }, direct: true }
         }
-        Family::Eswc | Family::Turbo | Family::Legacy | Family::Classic => {
+        Family::Eswc | Family::Turbo | Family::Legacy | Family::Classic | Family::OpenTmf => {
             MapPlan { target: plan_launch(&PlanInput { join: None, ..*p })?, direct: false }
         }
         Family::Console => return Err("Maps are not opened in console games".into()),
@@ -680,6 +686,15 @@ mod tests {
         assert_eq!(plan_launch(&input("tm-wii", &i)).unwrap().display(), r#"C:\Emu\Dolphin\Dolphin.exe -b -e "D:\Wii\TrackMania (Europe).rvz""#);
         assert_eq!(family("tm-ds"), Some(Family::Console));
         assert_eq!(family("tm-2003"), Some(Family::Classic));
+    }
+
+    #[test]
+    fn opentmf_starts_its_own_launcher() {
+        let i = InstallInfo { path: "C:/P/OpenTMF".into(), exe: Some("C:/P/OpenTMF/OpenTMF.exe".into()), ..Default::default() };
+        let mut p = input("opentmf", &i);
+        assert!(matches!(plan_launch(&p).unwrap(), LaunchTarget::Exe { args, .. } if args.is_empty()));
+        p.join = Some("tmtp://#join=server");
+        assert!(plan_launch(&p).is_err(), "no online play");
     }
 
     #[test]

@@ -81,7 +81,8 @@ function dropPreviewArt(): Plugin {
       const store = path.join(outDir, 'store-art');
       if (!fs.existsSync(store)) return;
       for (const d of fs.readdirSync(store, { withFileTypes: true })) {
-        if (!d.isDirectory()) continue;
+        // OpenTMF's cover is my own work (tools/make-opentmf-art.py).
+        if (!d.isDirectory() || d.name === 'opentmf') continue;
         for (const f of fs.readdirSync(path.join(store, d.name))) {
           if (COVER.test(f)) fs.rmSync(path.join(store, d.name, f), { force: true });
         }

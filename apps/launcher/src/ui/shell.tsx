@@ -106,9 +106,10 @@ export function Sidebar() {
     setTip({ label, x: r.right + 10, y: r.top + r.height / 2 });
   };
   const hide = () => { setTip(null); void backend.web?.tipHide().catch(() => undefined); };
-  // Each section keeps its last route like a browser tab (navHistory.openSection). Mods keeps only its list
-  // (search and filters live in modsView): a mod page is never reopened from the sidebar.
-  useEffect(() => { rememberSection(active, active === 'mods' ? '#/mods' : location.hash); }, [active, route.page, route.arg]);
+  // Each section keeps its last route like a browser tab (navHistory.openSection), but never a detail page (a game, a mod,
+  // a map, the skin library): those open from everywhere, and the sidebar has to lead to the list.
+  const detail = route.page === 'game' || route.page === 'map' || route.page === 'skinlib' || (route.page === 'mods' && !!route.arg);
+  useEffect(() => { if (!detail) rememberSection(active, location.hash); }, [active, detail, route.page, route.arg]);
   const open = (page: string) => {
     // From a mod page, Mods goes back to the list as it was; on the list itself it starts fresh.
     if (page === 'mods' && active === 'mods' && route.arg) { go('mods'); return; }

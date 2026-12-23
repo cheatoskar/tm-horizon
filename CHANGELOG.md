@@ -1,5 +1,54 @@
 # Changelog
 
+## Unreleased
+
+## 0.5.9 "Launcher Preview" (2026-12-24)
+
+Release text: `docs/release/notes-0.5.9.md`.
+
+- OpenTMF in the library (my open-source rewrite of TMNF, own family `opentmf`): Get downloads the latest GitHub release into
+  `%LOCALAPPDATA%\Programs\OpenTMF` (GitHub's digest and the release's `SHA256SUMS.txt` must agree), Play starts its launcher,
+  the page has Folder and Remove (recycle bin, only the copy installed from here). Found through OpenTMF's own `install.json`,
+  so copies installed elsewhere show up too. OpenTMF keeps updating itself and its mods; TM Horizon writes no
+  `.tm-horizon-managed` marker. No Linux download yet, the page says so. Play time counts the game, not its launcher.
+  - Own cover (its logo), page header and logo from its icon and screenshots (`tools/make-opentmf-art.py`, `store-art/opentmf`), and a real
+    description: pictures, six short points and that it does not use the Nadeo servers.
+  - Its plugins with icon and version on the page, from the hub's index. Installing stays in OpenTMF's own launcher.
+  - Its game modes (`addons.json` next to `OpenTMF.exe`, from the version that brings them) as cards with a switch. A switch
+    changes only `[addons] added` in OpenTMF's `settings.toml`, and only while OpenTMF is closed (it writes the whole file).
+- The page's size is set again after the window was resized or maximized: once it stayed small in the corner.
+- The embedded browser comes back after a crash. RivaTuner's overlay (RTSSHooks64.dll, MSI Afterburner) crashed its process
+  right after my start; from then on the Maps page loaded forever and uploads could not work until a restart. Both views
+  notice it now (`webguard.rs`) and open anew: the Maps page at the page that was open, an upload is tried once more if
+  nothing was sent yet. After three crashes within a minute the page says what happened instead.
+- Library in the sidebar always opens the library. It reopened the last game page, also one opened from Home, and that page's
+  "Library" button went back to Home. Maps and Skins no longer reopen a map or the skin library either.
+- Horizon Client card: the launcher's own logo, real screenshots instead of pictures from the test program. The switch in the
+  module list sits level with its label.
+- TMX upload, tester report "it detects the TMX session but doesn't upload anything, nor do I get a notification":
+  - TMX answering 401/403 to the upload itself was read as "signed out" although the upload page had just opened. The replay
+    then waited for a sign-in that was already there, without a word. It is now tried again like other TMX errors.
+  - Reproduced on my PC (TMO, 0.5.8): the exchange had signed me out (nations: at most 8 days after the sign-in), the upload page answered 401, the
+    replay went into the queue and neither the game nor the launcher said anything. The launcher now shows it too, with Sign in.
+  - The in-game module's "Not uploaded: the replay could not be matched to this map" for Original, Sunrise and ESWC was wrong:
+    the same replay goes up from the replay folder. It says so now, and the extra "skipped" line in the history is gone.
+  - One sign-in for all exchanges: they share the ManiaExchange account, but each keeps its own session. When one answers
+    "signed out", the hidden page opens its login page once; while the account is signed in that leads straight back, signed
+    in, and the replay goes up. A page that asks for a password ends it (tried again after 10 min or a sign-in).
+  - Smoothed copies from TMVS (`… (TMVS smooth).Replay.Gbx`) are never uploaded, not from the folder, not by hand and not from a
+    queue saved by an older version. One of mine was waiting to go up as a normal run.
+  - Tests: two that got in each other's way when run side by side (ping.exe count, identification cache) no longer do.
+  - The first time a replay has to wait (signed out or TMX error), the game says so. Before, only the final answer showed.
+  - Signed out: one look per exchange (90 s, then up to 15 min) instead of one per waiting replay every 90 s; with a few
+    waiting replays that was up to 978 page loads a day here. Signing in in TM Horizon's browser sends them at once.
+  - Every copy of ESWC, Original and Sunrise is watched now (all found folders and separate installations). Only the one Play
+    starts was looked at, so runs in a second copy never went up and nothing said so (only one of my two TMO folders was watched).
+  - A saved "looked at until" time in the future (clock ahead once) hid every new replay until then. Since 0.5.7.
+  - The Competition Patch note says which tracks it is about (Nadeo, Star, Classic). Space between the game list and Upload replay.
+  - New replays go before the ones that already failed once. Retries start after 5 s instead of 10 s (8 tries, was 6).
+- Play right after the start also works for ESWC, Original and Sunrise from the saved scan (the lookup used the wrong names).
+- Linux: mods and tools installed by the launcher keep their executable bit.
+
 ## 0.5.8 "Launcher Preview" (2026-12-18)
 
 Windows, plus Linux experimental (AppImage built on Ubuntu 22.04, Arch package), built with
@@ -36,7 +85,7 @@ Windows, plus Linux experimental (AppImage built on Ubuntu 22.04, Arch package),
   `Origin` header, only for the paired game). Settings shows "Off in the game" under the switch. Switching the module on
   again turns back on only what the game turned off; a switch turned off in TM Horizon stays off. TMUF off also turns TMNF off
   while it is on (shared replay folder, Stadium runs go to TMNF-X). The handover answer says `"gameSwitch": 1`, so older
-  modules and older TM Horizons keep the old behaviour. Needs the TMX Upload module from the next Horizon Client.
+  modules and older TM Horizons keep the old behaviour. Needs the TMX Upload module from Horizon Client 0.4.4.
 
 ## 0.5.7 "Launcher Preview" (2026-12-10)
 

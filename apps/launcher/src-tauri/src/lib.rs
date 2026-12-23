@@ -57,6 +57,7 @@ pub mod replayarchive;
 pub mod startwatch;
 pub mod tipwin;
 pub mod syscfg;
+pub mod opentmf;
 pub mod opsetup;
 mod perf;
 pub mod proxymods;
@@ -90,11 +91,36 @@ pub mod tmxupload;
 pub mod updater;
 pub mod vdf;
 pub mod web;
+pub mod webguard;
 
 use tauri::{Emitter, Manager};
 
 fn links(args: &[String]) -> Vec<String> {
     args.iter().filter(|a| a.to_lowercase().starts_with("tmhub:")).cloned().collect()
+}
+
+/// The page follows the window by itself; seen once (2026-12-23, maximized while the PC was short of memory) it kept the
+/// old size in the corner. So its size is set again once the window has settled.
+fn fit_page(app: &tauri::AppHandle) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use tauri::Manager;
+    static TURN: AtomicU64 = AtomicU64::new(0);
+    let turn = TURN.fetch_add(1, Ordering::Relaxed) + 1;
+    let app = app.clone();
+    std::thread::spawn(move || {
+        for wait in [300, 1500] {
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            if TURN.load(Ordering::Relaxed) != turn {
+                return; // resized again: that turn looks after it
+            }
+            let (Some(w), Some(page)) = (app.get_window("main"), app.get_webview("main")) else { return };
+            if let Ok(size) = w.inner_size() {
+                if size.width > 0 && size.height > 0 && !w.is_minimized().unwrap_or(false) {
+                    let _ = page.set_size(size);
+                }
+            }
+        }
+    });
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -217,6 +243,9 @@ pub fn run() {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Focused(false)) {
                 tipwin::hide(window.app_handle());
             }
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Resized(_)) {
+                fit_page(window.app_handle());
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" && hosting::mgr().running_count() > 0 {
                     api.prevent_close();
@@ -229,6 +258,11 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
+            opentmf::opentmf_status,
+            opentmf::opentmf_install,
+            opentmf::opentmf_remove,
+            opentmf::opentmf_modes,
+            opentmf::opentmf_set_mode,
             classiccmds::console_status,
             classiccmds::console_emulator_install,
             classiccmds::console_emulator_pick,

@@ -26,7 +26,7 @@ games run through Wine or Proton. Not tested on real Linux hardware yet, only in
 - **Recommended** no longer offers Highlands when it is installed.
 - **New button style:** outline, filled on hover.
 - **TMX upload:** switching the TMX Upload module off in the game also switches the upload off in TM Horizon
-  (needs the next Horizon Client).
+  (needs Horizon Client 0.4.4).
 
 ## Privacy
 

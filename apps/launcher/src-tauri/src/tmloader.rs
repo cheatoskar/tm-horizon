@@ -662,6 +662,7 @@ fn install_from_zip_limited(root: &Path, iv: &IndexVersion, zip: &[u8], staging:
             continue;
         }
         // Never trust the sizes in the zip header: read at most the limit (zip bombs).
+        let f_mode = f.unix_mode();
         let left = max_total.saturating_sub(total).min(max_file);
         let mut buf = Vec::with_capacity((f.size().min(1 << 20)) as usize);
         f.take(left + 1).read_to_end(&mut buf).map_err(|e| e.to_string())?;
@@ -670,6 +671,7 @@ fn install_from_zip_limited(root: &Path, iv: &IndexVersion, zip: &[u8], staging:
         }
         total += buf.len() as u64;
         fsx::write(&staging.join(&rel), &buf)?;
+        fsx::apply_zip_mode(&staging.join(&rel), f_mode)?;
         files.push(rel);
     }
     if files.is_empty() {
@@ -858,6 +860,32 @@ pub mod tests {
         assert_eq!(info.profiles.len(), 1);
         assert_eq!(info.profiles[0].mods[1].version.as_deref(), Some("1.5.3"));
         assert!(info.products["CoreMod"].versions[0].installed);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn install_keeps_the_executable_bit() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("TMLoader");
+        fake_root(&root);
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut buf);
+            z.start_file("CenterSpeed.dll", zip::write::SimpleFileOptions::default().unix_permissions(0o644)).unwrap();
+            z.write_all(b"dll").unwrap();
+            z.start_file("bin/tool", zip::write::SimpleFileOptions::default().unix_permissions(0o755)).unwrap();
+            z.write_all(b"#!/bin/sh").unwrap();
+            z.finish().unwrap();
+        }
+        let zip = buf.into_inner();
+        let (product, entry) = index_entry(&zip);
+        let iv = IndexVersion { product_id: "CenterSpeed", product: &product, version: "1.4.3", entry: &entry };
+        install_from_zip(&root, &iv, &zip, &t.path().join("staging"), &t.path().join("backup")).unwrap();
+        let vdir = products_dir(&root).join("CenterSpeed/1.4.3");
+        let mode = |p: &str| std::fs::metadata(vdir.join(p)).unwrap().permissions().mode() & 0o111;
+        assert_ne!(mode("bin/tool"), 0, "tool must stay executable");
+        assert_eq!(mode("CenterSpeed.dll"), 0, "plain file must not become executable");
     }
 
     #[test]

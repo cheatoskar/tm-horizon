@@ -7,6 +7,7 @@ import type { ModView } from '../data/model';
 import { tn, tp, tr, useT } from '../i18n';
 import { LINUX_GUIDED, onLinux, openLinuxSetup } from './linuxOpen';
 import { GenIcon, glyphForMod } from './GenIcon';
+import { askOpenTmf } from './OpenTmf';
 import { hubMod } from '../data/hub';
 import { useLegacyActive } from '../data/legacyActive';
 import { coverUrl, igdbCoverFocus } from '@tm-hub/shared/covers';
@@ -454,6 +455,7 @@ export function GetButton({ game, size = 'lg' }: { game: GameView; size?: 'lg' |
   };
   const get = async (e: React.MouseEvent) => {
     e.stopPropagation();
+    if (game.family === 'opentmf') { askOpenTmf(hub, t, gameArt(game)); return; }
     // The first TrackMania and the console games: their game page says where to get them (emulator steps).
     if (game.family === 'classic' || game.family === 'console') {
       go('game', game.id);

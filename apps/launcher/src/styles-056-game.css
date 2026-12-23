@@ -173,3 +173,20 @@
 .gamepage .game-extras > .gp-extra + .gp-extra { border-top: 1px solid var(--line); }
 .gamepage .perf-nav.panel { padding: 10px; }
 .gamepage .perf-body.panel { padding: 26px 28px; }
+
+/* OpenTMF page: its game modes. */
+.otmf-lead { margin: 0 0 14px; max-width: 78ch; }
+.otmf-feats { list-style: none; margin: 16px 0 14px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px 20px; }
+.otmf-feats li { display: flex; gap: 10px; align-items: flex-start; }
+.otmf-feats svg { flex: none; margin-top: 2px; color: var(--acc); }
+.otmf-feats b, .otmf-feats span { display: block; }
+.otmf-mods { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.otmf-mods li { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.otmf-mods li > div { flex: 1; min-width: 0; }
+.otmf-mods b, .otmf-mods div > .dim { display: block; }
+.otmf-mods .mod-icon { border-radius: 10px; flex: none; }
+.otmf-modes { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+.otmf-mode { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.otmf-mode > img, .otmf-nopic { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: rgba(var(--tint), 0.06); }
+.otmf-mode-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px 0; }
+.otmf-mode > p { margin: 4px 14px 14px; }

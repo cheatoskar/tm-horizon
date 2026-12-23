@@ -106,6 +106,7 @@ impl AppState {
             "tm-ds" => &g.ds.installs,
             "tm-turbo-ds" => &g.turbo_ds.installs,
             "tm-wii" => &g.wii.installs,
+            "opentmf" => &g.opentmf.installs,
             g2 if crate::launch::title_id(g2).is_some() => &g.maniaplanet.installs,
             _ => return None,
         };
@@ -136,14 +137,11 @@ impl AppState {
 
 /// The install a game starts, from a saved snapshot (JSON as `cached_snapshot` returns it).
 pub fn cached_install(snapshot: &serde_json::Value, game: &str, selected: Option<&str>) -> Option<crate::scan::InstallInfo> {
-    let key = match game {
-        "tmnf" | "tmuf" => game,
-        "tmn-eswc" => "eswc",
-        "tm-original" => "original",
-        "tm-sunrise" => "sunrise",
-        _ => return None,
-    };
-    let list: Vec<crate::scan::InstallInfo> = serde_json::from_value(snapshot["games"][key]["installs"].clone()).ok()?;
+    // The snapshot has each game under its id (scan::Games); console games and title packs wait for the scan.
+    if !matches!(game, "tmnf" | "tmuf" | "tmn-eswc" | "tm-original" | "tm-sunrise" | "opentmf") {
+        return None;
+    }
+    let list: Vec<crate::scan::InstallInfo> = serde_json::from_value(snapshot["games"][game]["installs"].clone()).ok()?;
     pick_install(&list, selected).cloned()
 }
 
@@ -172,6 +170,16 @@ mod tests {
         assert_eq!(cached_install(&v, "tmuf", Some("d:/tmuf-test")).map(|i| i.path).as_deref(), Some("D:\\TMUF-test"));
         assert!(cached_install(&v, "tmnf", None).is_none());
         assert!(cached_install(&serde_json::json!({}), "tmuf", None).is_none());
+        // The keys are the ones a scan really writes.
+        let mut g = crate::scan::Games::default();
+        g.eswc.installs = vec![inst("C:/ESWC")];
+        g.original.installs = vec![inst("C:/TMO")];
+        g.sunrise.installs = vec![inst("C:/TMS")];
+        g.opentmf.installs = vec![inst("C:/OpenTMF")];
+        let v = serde_json::json!({ "games": g });
+        for (id, path) in [("tmn-eswc", "C:/ESWC"), ("tm-original", "C:/TMO"), ("tm-sunrise", "C:/TMS"), ("opentmf", "C:/OpenTMF")] {
+            assert_eq!(cached_install(&v, id, None).map(|i| i.path).as_deref(), Some(path), "{id}");
+        }
     }
 
     #[test]

@@ -321,7 +321,11 @@ pub fn game_running(st: &crate::state::AppState, game: &str) -> bool {
 
 /// `game_running` on a given process list.
 pub fn game_running_in(running: &[String], game: &str, exe: Option<&str>) -> bool {
-    let want = crate::discord::process_names(game, exe);
+    let mut want = crate::discord::process_names(game, exe);
+    if game == crate::opentmf::GAME {
+        // Play opens its launcher: that counts as running too, or Play would wait for a game not started yet.
+        want.push("opentmf.exe".into());
+    }
     running.iter().any(|p| want.iter().any(|w| p.eq_ignore_ascii_case(w)))
 }
 

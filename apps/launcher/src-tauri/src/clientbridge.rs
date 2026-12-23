@@ -1217,6 +1217,13 @@ pub fn notify_upload(h: &crate::tmxupload::HistoryEntry) {
     }
 }
 
+/// A replay that could not go up yet and stays in the queue (signed out, TMX error): only to the game it came from.
+pub fn notify_upload_waits(launcher_game: &str, title: &str, text: &str) {
+    if let Some(b) = GLOBAL.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        b.push_for(bridge_game(launcher_game), "upload", "warn", title, text);
+    }
+}
+
 pub mod app {
     use super::*;
     use tauri::{AppHandle, Emitter, Manager, Runtime, State};

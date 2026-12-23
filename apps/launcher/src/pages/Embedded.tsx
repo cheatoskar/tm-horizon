@@ -122,6 +122,9 @@ export function Embedded({ mode, initial }: { mode: Mode; initial?: string }) {
   const layer = useSyncExternalStore(onWebLayer, () => (overlayOpen() ? -1 : webInset()));
   const hidden = menu || addons || !!hub.confirm || !!hub.dialog || !!ask || !!down || tools || layer === -1;
   const siteParam = mode === 'skins' ? '' : site?.host ?? '';
+  const goneSeen = useRef(hub.webGone.n);
+  // Reload after an error: the view is made (or shown) again.
+  const [again, setAgain] = useState(0);
 
   useEffect(() => {
     if (pick(initGame)) { setGameId(initGame); setSiteHost(defaultHost(initGame, initHost)); }
@@ -163,7 +166,11 @@ export function Embedded({ mode, initial }: { mode: Mode; initial?: string }) {
     if (!el || !backend.web) return;
     if (hidden) { setEmbedded(false); backend.web.hide(); return; }
     setEmbedded(true);
-    const pending = hub.pendingWeb?.mode === mode ? hub.pendingWeb.url : undefined;
+    if (hub.webGone.reason && hub.webGone.n !== goneSeen.current) { goneSeen.current = hub.webGone.n; setEmbedded(false); backend.web.hide(); setError(hub.webGone.reason); return; }
+    // After a crash back to the page that was open (not the sign-in return: its token is used up).
+    const last = hub.webGone.n !== goneSeen.current && hub.webUrl.startsWith('https://') && !/[?&]token=/.test(hub.webUrl) ? hub.webUrl : undefined;
+    goneSeen.current = hub.webGone.n;
+    const pending = (hub.pendingWeb?.mode === mode ? hub.pendingWeb.url : undefined) ?? last;
     const gen = ++checkGen.current;
     backend.web.check?.(mode, pending ?? `https://${siteParam || 'maniapark.com'}/`)
       .then((c) => { if (gen === checkGen.current && c.reason !== 'ok') { backend.web?.hide(); setDown(c); } })
@@ -177,7 +184,7 @@ export function Embedded({ mode, initial }: { mode: Mode; initial?: string }) {
     window.addEventListener('resize', place);
     const offLayer = onWebLayer(place);
     return () => { setEmbedded(false); ro.disconnect(); window.removeEventListener('resize', place); offLayer(); };
-  }, [mode, gameId, hidden, siteParam]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mode, gameId, hidden, siteParam, hub.webGone.n, again]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The page went to another host (link or back): check that one too.
   const firstHost = useRef(true);
@@ -216,7 +223,7 @@ export function Embedded({ mode, initial }: { mode: Mode; initial?: string }) {
       <div className="bbar">
         <button className="bbtn" title={t('web.back')} onClick={back}><ArrowLeft size={17} /></button>
         <button className="bbtn" title={t('web.forward')} onClick={() => backend.web?.nav('forward')}><ArrowRight size={17} /></button>
-        <button className="bbtn" title={t('web.reload')} onClick={() => backend.web?.nav('reload')}>{hub.webLoading ? <Loader2 size={16} className="spin" /> : <RotateCw size={16} />}</button>
+        <button className="bbtn" title={t('web.reload')} onClick={() => { if (error) { setError(null); setAgain((n) => n + 1); } else void backend.web?.nav('reload'); }}>{hub.webLoading ? <Loader2 size={16} className="spin" /> : <RotateCw size={16} />}</button>
         <div className="bgame">
           <button className="bgame-btn" onClick={() => setMenu(!menu)} title={mode === 'skins' ? t('web.gameFor') : t('web.exchangeFor')}>
             <SiteIcon host={mode === 'skins' ? 'maniapark.com' : site?.host ?? ''} game={gameId} />

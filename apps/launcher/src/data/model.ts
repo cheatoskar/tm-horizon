@@ -76,6 +76,10 @@ export function buildGames(snap: Snapshot): GameView[] {
         const inst = (g[t.id as 'tm-ds'] ?? { installs: [] }).installs[0];
         return { ...t, installed: !!inst, install: inst, launchCommand: inst?.exe ? [q(inst.exe), ...(inst.extraArgs ?? []).map(q)].join(' ') : undefined, note: inst ? undefined : 'console.libraryNote' };
       }
+      case 'opentmf': {
+        const inst = g.opentmf?.installs[0];
+        return { ...t, installed: !!inst, install: inst, launchCommand: inst?.exe ? q(inst.exe) : undefined };
+      }
       case 'classic':
       case 'turbo':
       case 'legacy': {

@@ -152,6 +152,29 @@ with write access to that repository as a secret), and the two update URLs (`STA
 `apps/launcher/src-tauri/src/updater.rs`, plus `plugins.updater.endpoints` in `tauri.conf.json`) change to
 `https://github.com/cheatoskar/tm-horizon-releases/...`. I have not set that up.
 
+## Plugins for both hosts (Horizon and OpenTMF)
+
+One GitHub release per plugin version serves both hosts: the Horizon Client plugins (`horizon-client`: scripts,
+input-display, wr-hunter, tmx-browser), the Legacy Randomizer and the TMVS shader pack `tmvs-look`. tmx-upload has no
+OpenTMF package on purpose. OpenTMF reads its plugin updates from the `opentmf` block of the signed hub index
+(`https://hub.tm-horizon.com/v1/index.json`); nobody keeps a list by hand.
+
+1. I build the OpenTMF ZIPs in the plugin's own repository, together with the Horizon build of the same version, from
+   the manifests there (`plugins/<id>/opentmf/plugin.json` in horizon-client, `src/plugin/plugin.opentmf.json` in
+   legacy-randomizer, `tools/opentmf/package.py` in TM-Vibrant-Shaders). One ZIP per platform, `plugin.json` at the
+   root, no wrapper folder, named `<id>-<version>-<platform>.zip` (`windows-x64`, `linux-x64`, `android-arm64`;
+   script and shader packs `any`; `<id>-<version>-opentmf.zip` is read as `any` too). The version in the name must be
+   the `version` in `plugin.json` (plain x.y.z).
+2. A `SHA256SUMS` (or `SHA256SUMS.txt`) over all ZIPs of the release, `sha256sum *.zip > SHA256SUMS.txt`.
+3. I upload the OpenTMF ZIPs and `SHA256SUMS` to the same release as the Horizon files, as a normal (not pre-)release.
+   The Horizon crawler skips the OpenTMF ZIPs of these repositories, so the Horizon side does not change.
+4. The hub checks the repositories in `OPENTMF_SOURCES` (server setting; default: the three repositories above with
+   their plugin ids) every 20 minutes, at once with the GitHub App webhook, or by hand on the box:
+   `npm run check-opentmf -w @tm-hub/server`. It downloads every new ZIP, compares it with `SHA256SUMS`, checks
+   `plugin.json` (id, version, kind, abi, games with `opentmf`, the binary of the platform) and re-signs the index.
+   A file that fails is left out and posted to the moderation channel. Deleting a ZIP from the release takes it out
+   of the block at the next check.
+
 ## Arch Linux
 
 `packaging/arch/tm-horizon/PKGBUILD` builds from the release tag, `packaging/arch/tm-horizon-bin/PKGBUILD`

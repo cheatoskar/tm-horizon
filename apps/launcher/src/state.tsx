@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import { backend, isNative, type ActionResult, type Instance, type Pack, type WebDownload } from './data/backend';
 import { tr } from './i18n';
 import { applyHubData, CATALOG, linkIntent } from './data/hub';
@@ -129,6 +130,8 @@ function useHub() {
   const [downloads, setDownloads] = useState<WebDownload[]>([]);
   const [webUrl, setWebUrl] = useState<string>('');
   const [webLoading, setWebLoading] = useState(false);
+  const [webGone, setWebGone] = useState<{ n: number; reason: string | null }>({ n: 0, reason: null });
+  const goneCount = useRef(0);
   const [pendingWeb, setPendingWeb] = useState<{ mode: 'maps' | 'skins' | 'tas'; game: string; url: string } | null>(null);
   const [busy, setBusy] = useState<Record<string, string>>({});
   const [driveScan, setDriveScan] = useState<{ running: boolean; dir?: string; dirs?: number; found?: number; result?: string } | null>(null);
@@ -193,6 +196,27 @@ function useHub() {
     }
   }, [toast]);
 
+  // A finished run that cannot go to TMX because the sign-in there ran out: said once per exchange and start.
+  const signInTold = useRef(new Set<string>());
+  useEffect(() => {
+    if (!isNative) return;
+    let off: (() => void) | undefined, dead = false;
+    listen<{ queue: { game: string; site: string; state: string }[] }>('tmx-upload', ({ payload }) => {
+      for (const q of payload.queue) {
+        if (q.state !== 'signin' || signInTold.current.has(q.site)) continue;
+        signInTold.current.add(q.site);
+        toast({
+          ok: false, sticky: true, message: tr('tmxup.waits', { host: q.site }),
+          actions: [{ label: tr('tmxup.signIn'), primary: true, run: () => {
+            setPendingWeb({ mode: 'maps', game: q.game, url: `https://${q.site}/login` });
+            go('maps', `${q.game}@${q.site}`);
+          } }],
+        });
+      }
+    }).then((f) => { if (dead) f(); else off = f; }).catch(() => undefined);
+    return () => { dead = true; off?.(); };
+  }, [toast]);
+
   useEffect(() => onHubIndexChange(() => setHubVersion((v) => v + 1)), []); // hub index applied: Mods page rebuilds
   useEffect(() => {
     if (!backend.on) return;
@@ -202,6 +226,8 @@ function useHub() {
         case 'modIndex': setIndex(e.index); break;
         case 'hubData': if (applyHubData(e.data)) setHubVersion((v) => v + 1); break;
         case 'webPage': setWebUrl(e.url); setWebLoading(e.loading); break;
+        // Its browser process crashed: the open page makes the view anew, unless it keeps crashing.
+        case 'webGone': setWebLoading(false); setWebGone({ n: ++goneCount.current, reason: e.again ? null : e.reason }); break;
         case 'webDownload': if (e.info.caught) setDownloads((d) => [{ ...e.info, success: null }, ...d.filter((x) => x.path !== e.info.path)].slice(0, 6)); break;
         case 'webDownloadDone':
           setDownloads((d) => {
@@ -454,7 +480,7 @@ function useHub() {
   return {
     snapshot, index, games, mods, profiles, setProfiles, route, selectedGame, setSelectedGame,
     activeProfile, setActiveProfile, selectProfile, mode, setMode, look, setLook, hiddenPages, setHiddenPages, toasts, toast, dismiss, profilesFor, shownFor, openInTas, profileFor, game, commandFor, play,
-    updateProfile, toggleMod, modPending, launching, confirm, setConfirm, dialog, setDialog, downloads, setDownloads, webUrl, webLoading, pendingWeb, setPendingWeb,
+    updateProfile, toggleMod, modPending, launching, confirm, setConfirm, dialog, setDialog, downloads, setDownloads, webUrl, webLoading, webGone, pendingWeb, setPendingWeb,
     busy, setBusy, driveScan, setDriveScan, hubVersion, instances, reloadInstances,
   };
 }

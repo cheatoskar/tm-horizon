@@ -688,7 +688,7 @@ export function HorizonPluginsBrowser() {
                 {!p.later && tg?.hostInstalled && st && (busy === key ? <Loader2 size={16} className="spin" /> : (
                   <div className="row-btns">
                     {!st.installed && <button className="btn primary sm" onClick={() => act(key, () => h.pluginInstall(where, p.id))}><Download size={14} /> {t('common.install')}</button>}
-                    {st.installed && <span className="small">{t('hh.on')} <Toggle on={st.enabled} label={p.name} onChange={() => flipCat(tg.dir, p, where, !st.enabled)} /></span>}
+                    {st.installed && <span className="small setrow-inline">{t('hh.on')} <Toggle on={st.enabled} label={p.name} onChange={() => flipCat(tg.dir, p, where, !st.enabled)} /></span>}
                     {st.installed && <button className="btn ghost sm" title={t('hh.removePlugin')} onClick={() => act(key, () => h.pluginRemove(where, p.id))}><Trash2 size={14} /></button>}
                   </div>
                 ))}
