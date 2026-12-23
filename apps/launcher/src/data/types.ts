@@ -64,6 +64,7 @@ export interface Snapshot {
     'tm-ds'?: { installs: InstallInfo[] };
     'tm-turbo-ds'?: { installs: InstallInfo[] };
     'tm-wii'?: { installs: InstallInfo[] };
+    opentmf?: { installs: InstallInfo[] };
   };
   steamLibraries: { path: string; exists: boolean; appCount: number }[];
   epic: string[];
@@ -118,8 +119,8 @@ export interface ModIndex {
 }
 
 /** classic = the first TrackMania (2003); console = DS/Wii games through an emulator. */
-export type Family = 'forever' | 'eswc' | 'maniaplanet' | 'tm2020' | 'turbo' | 'legacy' | 'classic' | 'console';
-export type ModSystem = 'TMLoader' | 'Openplanet' | 'None';
+export type Family = 'forever' | 'eswc' | 'maniaplanet' | 'tm2020' | 'turbo' | 'legacy' | 'classic' | 'console' | 'opentmf';
+export type ModSystem = 'TMLoader' | 'Openplanet' | 'OpenTMF' | 'None';
 
 export interface Title {
   id: string;

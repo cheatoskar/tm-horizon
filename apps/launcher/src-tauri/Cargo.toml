@@ -1,6 +1,6 @@
 [package]
 name = "tm-hub"
-version = "0.5.8"
+version = "0.5.9"
 description = "TM Horizon: one launcher for every TrackMania"
 edition = "2021"
 license = "AGPL-3.0-only"
@@ -28,6 +28,8 @@ sha2 = "0.10"
 md-5 = "0.10"
 hex = "0.4"
 semver = "1"
+# One value in OpenTMF's settings.toml, everything else in the file stays as it is (opentmf.rs).
+toml_edit = "0.25"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 ureq = { version = "2", default-features = false, features = ["native-tls", "json"] }
 native-tls = "0.2"

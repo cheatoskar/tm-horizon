@@ -393,6 +393,14 @@ struct Ident {
     ok: bool,
 }
 
+/// Tests run side by side in one process: a start checked in one would empty the cache another one looks at.
+#[cfg(test)]
+fn ident_cache() -> &'static Mutex<HashMap<String, Ident>> {
+    thread_local!(static C: &'static Mutex<HashMap<String, Ident>> = Box::leak(Box::default()));
+    C.with(|c| *c)
+}
+
+#[cfg(not(test))]
 fn ident_cache() -> &'static Mutex<HashMap<String, Ident>> {
     static C: OnceLock<Mutex<HashMap<String, Ident>>> = OnceLock::new();
     C.get_or_init(|| Mutex::new(HashMap::new()))
@@ -826,6 +834,26 @@ pub fn write(p: &Path, data: &[u8]) -> Result<(), String> {
     r.map_err(|e| format!("{}: {e}", p.display()))
 }
 
+/// Gives a file just extracted from a zip the executable bits its entry carries (`mode` is the
+/// entry's `unix_mode()`). Only adds `x` bits the archive has: it never makes anything writable
+/// or removes a permission, and entries without Unix info (made on Windows) stay as they are.
+/// No effect on Windows.
+pub fn apply_zip_mode(path: &Path, mode: Option<u32>) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let Some(add) = mode.map(|m| m & 0o111).filter(|m| *m != 0) else { return Ok(()) };
+        let meta = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let cur = meta.permissions().mode();
+        if cur & add != add {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(cur | add)).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (path, mode);
+    Ok(())
+}
+
 pub fn copy(from: &Path, to: &Path) -> Result<(), String> {
     let from = &*crate::platform::ci(from);
     let to = &*crate::platform::ci(to);
@@ -840,6 +868,35 @@ pub fn copy(from: &Path, to: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zip_mode_runs_everywhere() {
+        let t = tempfile::tempdir().unwrap();
+        let f = t.path().join("tool");
+        std::fs::write(&f, b"x").unwrap();
+        apply_zip_mode(&f, Some(0o755)).unwrap();
+        apply_zip_mode(&f, None).unwrap();
+        assert_eq!(std::fs::read(&f).unwrap(), b"x");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn zip_mode_adds_only_the_archives_exec_bits() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let f = t.path().join("tool");
+        std::fs::write(&f, b"x").unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
+        apply_zip_mode(&f, Some(0o100755)).unwrap();
+        assert_eq!(mode(&f), 0o711, "x bits added, nothing else widened");
+        let g = t.path().join("data");
+        std::fs::write(&g, b"x").unwrap();
+        std::fs::set_permissions(&g, std::fs::Permissions::from_mode(0o640)).unwrap();
+        apply_zip_mode(&g, Some(0o100666)).unwrap();
+        apply_zip_mode(&g, None).unwrap();
+        assert_eq!(mode(&g), 0o640, "no exec bit in the archive: untouched");
+    }
 
     #[test]
     fn iso_matches_js() {

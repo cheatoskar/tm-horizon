@@ -99,6 +99,12 @@ only in `HUB_INDEX_SIGNING_KEY`; the launcher pins the public key in `PINNED_KEY
 for a key change). Development generates a key in `apps/server/data/` (gitignored) and prints it; the
 launcher accepts it only in debug builds through `TMHUB_HUB_DEV_PUBKEYS`.
 
+`opentmf` (added later, TM Horizon ignores it): OpenTMF plugin packages in OpenTMF's own index format (TMLoader api 1,
+`game: "OpenTMF"`, version keys `<version>+<platform>`), read from the GitHub releases of the repositories in
+`OPENTMF_SOURCES` by `apps/server/src/sources/opentmf.ts`: id, version and platform from the file name, the hash from
+the release's `SHA256SUMS` (checked against the download), kind, abi, min_host, name, description and icon from the
+`plugin.json` in the ZIP. Release steps: `docs/release.md`, "Plugins for both hosts".
+
 Shared test vectors: `apps/launcher/src-tauri/tests/fixtures/hub/` (written by
 `apps/server/scripts/make-index-fixtures.ts` with the RFC 8032 test keys) are verified by the Node
 tests and the Rust tests.

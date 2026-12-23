@@ -839,6 +839,7 @@ mod tests {
         let d = ServerDef { id: "stest1".into(), ports: model::Ports { game: 2399, p2p: 3499, xmlrpc: srv.port }, ..Default::default() };
         save(t.path(), &d).unwrap();
         let dir = server_dir(t.path(), &d.id);
+        let _one = procs::PING_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let (prog, args) = if cfg!(windows) { (PathBuf::from("cmd"), vec!["/c".to_string(), "ping -n 30 127.0.0.1 >nul".to_string()]) } else { (PathBuf::from("sleep"), vec!["30".to_string()]) };
         let p = procs::spawn(&procs::Spawn { program: &prog, args: &args, cwd: &dir, env: &[], log: &dir.join("console.log") }).unwrap();
         let pf = procs::PidFile { pid: p.pid, exe: procs::process_name(p.pid).unwrap_or_default(), started: 1, upnp: vec![] };

@@ -172,6 +172,7 @@ export type NativeEvent =
   | { type: 'modIndex'; index: ModIndex }
   | { type: 'hubData'; data: HubFiles }
   | { type: 'webPage'; url: string; loading: boolean }
+  | { type: 'webGone'; again: boolean; reason: string }
   | { type: 'webDownload'; info: WebDownload }
   | { type: 'webDownloadDone'; info: WebDownload }
   | { type: 'webExternal'; url: string }

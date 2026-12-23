@@ -297,6 +297,63 @@ export interface HubIndexPayload {
   /** Approved game servers (added later; older launchers ignore it). */
   servers?: HubIndexServer[];
   revoked: HubRevocation[];
+  /**
+   * Added later (TM Horizon ignores it). Plugin packages for OpenTMF, read from the GitHub releases of the repositories
+   * in OPENTMF_SOURCES (apps/server/src/sources/opentmf.ts). Absent while there is none.
+   */
+  opentmf?: HubOpentmfIndex;
+}
+
+// ---------------------------------------------------------------- OpenTMF plugin index (inside the signed index)
+
+/** OpenTMF package platforms (OpenTMF docs/PLUGIN-API.md 11.2); "any" for script and shader packages. */
+export type OpentmfPlatform = 'windows-x64' | 'linux-x64' | 'android-arm64' | 'macos-arm64' | 'any';
+export const OPENTMF_PLATFORMS: readonly OpentmfPlatform[] = ['windows-x64', 'linux-x64', 'android-arm64', 'macos-arm64', 'any'];
+
+/**
+ * OpenTMF's plugin index format as it is (TMLoader index api 1 with game "OpenTMF", OpenTMF docs/plugin-api/index.example.json),
+ * so OpenTMF passes this object to its index reader unchanged. Every field comes from the release: asset name, SHA256SUMS
+ * and the plugin.json in the ZIP; nothing is kept by hand.
+ */
+export interface HubOpentmfIndex {
+  api: 1;
+  game: 'OpenTMF';
+  /** Key = plugin id (= plugin.json id, never changes). */
+  products: Record<string, HubOpentmfProduct>;
+}
+
+export interface HubOpentmfProduct {
+  /** From the plugin.json of the newest version. */
+  name: string;
+  author: string;
+  type: 'modification';
+  kind: 'native' | 'script' | 'shader';
+  description: string;
+  /** The package's icon (copied from the ZIP into the hub's files), absent when the ZIP has none. */
+  icon_link?: string;
+  homepage: string;
+  /** GitHub repository ("owner/repo") the releases come from. */
+  source: string;
+  /** Key "<version>+<platform>", also with only one platform. */
+  versions: Record<string, HubOpentmfVersion>;
+}
+
+export interface HubOpentmfVersion {
+  platform: OpentmfPlatform;
+  abi: number;
+  /** Oldest OpenTMF that loads it (plugin.json min_host); absent = any. */
+  min_host?: string;
+  executable: 'plugin.json';
+  dependencies: { id: string; version: string | null }[];
+  /** GitHub release asset (https://github.com/<owner>/<repo>/releases/download/<tag>/<file>). */
+  download_link: string;
+  /** Lower-case hex SHA-256 of the ZIP (checked against the release's SHA256SUMS and the downloaded bytes). */
+  hash_sha256: string;
+  size: number;
+  changelog: string;
+  /** Release tag and its publish time. */
+  tag: string;
+  published: IsoDateTime;
 }
 
 /**

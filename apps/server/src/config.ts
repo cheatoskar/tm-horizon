@@ -56,6 +56,15 @@ const Env = z.object({
   SERVER_POLL: bool.default(true),
   /** Daily GitHub search for TrackMania projects nobody listed yet (docs/hub/discover-github.md). Off by default. */
   DISCOVER_GITHUB: bool.default(false),
+  /**
+   * GitHub repositories whose releases carry OpenTMF plugin ZIPs, and the plugin ids taken from each:
+   * "<repository URL>=<id>,<id>;<repository URL>=<id>". Empty = no `opentmf` block in the index (sources/opentmf.ts).
+   */
+  OPENTMF_SOURCES: z.string().default(
+    'https://github.com/cheatoskar/horizon-client=scripts,input-display,wr-hunter,tmx-browser;'
+    + 'https://github.com/cheatoskar/legacy-randomizer=legacy-randomizer;'
+    + 'https://github.com/cheatoskar/TM-Vibrant-Shaders=tmvs-look',
+  ),
   CRAWL_ACTIVE_MIN: z.coerce.number().default(20),
   CRAWL_QUIET_MIN: z.coerce.number().default(240),
   /** Behind nginx: take the client address from X-Forwarded-For (rate limits only). */

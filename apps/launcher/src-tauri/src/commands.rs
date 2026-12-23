@@ -75,6 +75,7 @@ pub(crate) fn do_scan(st: &AppState) -> scan::Snapshot {
     let s = st.settings();
     let mut snap = scan::scan(&ScanInput { tmloader_root: st.tmloader_root(), found: s.found_installs, manual: s.extra_folders });
     crate::classiccmds::add_console_installs(&mut snap, &st.data_dir, &s.consoles);
+    snap.games.opentmf.installs = crate::opentmf::installs();
     *st.snapshot.lock().unwrap() = Some(snap.clone());
     // The next start shows this result at once and scans again in the background.
     if let Ok(json) = serde_json::to_vec(&snap) {

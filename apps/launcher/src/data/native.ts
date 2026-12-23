@@ -51,6 +51,7 @@ export function createNativeBackend(bundledIndex: ModIndex): HubBackend {
       if (hub) queueMicrotask(() => emit({ type: 'hubData', data: hub }));
       const on = <T,>(name: string, f: (p: T) => void) => listen<T>(name, (e) => f(e.payload));
       on<{ url: string; loading: boolean }>('web-page', (p) => emit({ type: 'webPage', ...p }));
+      on<{ again: boolean; reason: string }>('web-gone', (p) => emit({ type: 'webGone', ...p }));
       on<WebDownload>('web-download', (info) => emit({ type: 'webDownload', info }));
       on<WebDownload>('web-download-done', (info) => emit({ type: 'webDownloadDone', info }));
       on<string>('web-external', (url) => emit({ type: 'webExternal', url }));

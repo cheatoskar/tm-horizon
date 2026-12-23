@@ -17,6 +17,8 @@ import type { Probe } from './services/reachability.ts';
 import { discoverRoutes } from './routes/discover.ts';
 import { githubClaim } from './services/claims.ts';
 import { onGithubRelease, crawlTick } from './sources/crawler.ts';
+import { checkOpentmf, opentmfDue } from './sources/opentmf.ts';
+import { rebuildIndex } from './services/hubindex.ts';
 import { registry } from './http/route.ts';
 import { createTmfService, tmfRoutes, type TmfSource } from './services/tmf.ts';
 
@@ -71,7 +73,9 @@ export async function buildApp(ctx: Ctx, opts: { logger?: boolean; /** Tests: a 
     if (ev === 'release' && ['published', 'released', 'prereleased'].includes(b.action ?? '') && b.repository?.full_name) {
       const n = await onGithubRelease(ctx, b.repository.full_name);
       if (n) setImmediate(() => crawlTick(ctx).catch(() => undefined));
-      return { ok: true, sources: n };
+      const opentmf = await opentmfDue(ctx, b.repository.full_name);
+      if (opentmf) setImmediate(() => checkOpentmf(ctx).then((r) => (r.changed ? rebuildIndex(ctx) : undefined)).catch(() => undefined));
+      return { ok: true, sources: n, ...(opentmf ? { opentmf } : {}) };
     }
     return { ok: true, ignored: ev };
   });

@@ -8,6 +8,7 @@ import { approvedServers } from './gameservers.ts';
 import { compareVersions, nowIso, parseJson } from '../util.ts';
 import { storedShowcase } from './showcase.ts';
 import { filesOf } from './versions.ts';
+import { currentOpentmfBlock } from '../sources/opentmf.ts';
 
 const cache = new WeakMap<Ctx, { doc: SignedHubIndex; seq: number }>();
 
@@ -46,6 +47,7 @@ export async function buildPayload(ctx: Ctx, seq: number): Promise<HubIndexPaylo
   const userIds = [...new Set(members.map((m) => m.user_id))];
   const keys = userIds.length ? await ctx.db.selectFrom('author_keys').selectAll().where('user_id', 'in', userIds).where('revoked_at', 'is', null).execute() : [];
   const generated = nowIso();
+  const opentmf = await currentOpentmfBlock(ctx);
   const out: HubIndexProject[] = [];
   for (const p of projects) {
     const vs = versions.filter((v) => v.project_id === p.id).sort((a, b) => compareVersions(b.version, a.version));
@@ -94,6 +96,8 @@ export async function buildPayload(ctx: Ctx, seq: number): Promise<HubIndexPaylo
     withdrawn: [...new Set(withdrawn.map((w) => w.catalog_id!))].filter((id) => !out.some((o) => o.catalogId === id)),
     servers: await approvedServers(ctx),
     revoked: revoked.map((r) => ({ project: r.project_slug, version: r.version, sha256: r.sha256, reason: r.reason, revoked: r.revoked_at })),
+    // OpenTMF plugin packages from the releases in OPENTMF_SOURCES (sources/opentmf.ts); TM Horizon ignores the key.
+    ...(opentmf ? { opentmf } : {}),
   };
 }
 

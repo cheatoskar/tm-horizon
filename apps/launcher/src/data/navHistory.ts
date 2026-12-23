@@ -54,5 +54,12 @@ export function goBack(fallback: () => void) {
   }
 }
 
+/** For a button that names its page ("Library"): always that page. One step back when it is the previous route (keeps
+ * the scroll), else opened anew. */
+export function backTo(hash: string, open: () => void) {
+  if (stack.length > 1 && stack[stack.length - 2] === hash) goBack(open);
+  else open();
+}
+
 /** True when a Back button would return to an earlier route of this session. */
 export const canGoBack = () => stack.length > 1;

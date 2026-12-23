@@ -223,7 +223,7 @@ pub async fn health_check(app: tauri::AppHandle, game_id: String) -> Result<Vec<
             ManiaPlanet => docs.as_ref().map(|d| d.join("ManiaPlanet")),
             Tm2020 => docs.as_deref().map(crate::maps::tm2020_user_dir),
             Eswc | Legacy | Classic => install.as_ref().map(|i| Path::new(&i.path).join("GameData")),
-            Turbo | Console => None,
+            Turbo | Console | OpenTmf => None,
         };
         let openplanet = snap.as_ref().and_then(|s| match family {
             Tm2020 => Some(s.openplanet.get("tm2020")?.installed),

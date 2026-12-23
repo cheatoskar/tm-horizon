@@ -2211,7 +2211,10 @@ pub fn report_logs(install: Option<&Path>, tml_root: Option<&Path>) -> Vec<(Path
         if fsx::is_file(&settings) {
             out.push((settings, base.clone(), "Horizon Client settings".into()));
         }
-        for e in fsx::list(&h.join(PLUGINS)) {
+        // Sorted by name: Linux lists a folder in no particular order, NTFS in name order.
+        let mut plugins = fsx::list(&h.join(PLUGINS));
+        plugins.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        for e in plugins {
             let pj = e.path.join(PLUGIN_JSON);
             if e.is_dir && fsx::is_file(&pj) {
                 out.push((pj, format!("{base}/plugins/{}", clean(&e.name)), format!("Plugin {}", e.name)));

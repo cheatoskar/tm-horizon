@@ -62,6 +62,14 @@ const BASE: Title[] = [
     blurb: 'blurb.tm2020',
   },
   {
+    id: 'opentmf', name: 'OpenTMF', short: 'OpenTMF', family: 'opentmf', year: 2026,
+    gradient: 'linear-gradient(135deg,#0b3d2e,#0a1a2f)', modSystem: 'OpenTMF',
+    store: { label: 'GitHub', url: 'https://github.com/cheatoskar/OpenTMF/releases/latest' },
+    blurb: 'blurb.opentmf',
+    // My own pictures (tools/make-opentmf-art.py), so also in the public build.
+    art: { cover: 'store-art/opentmf/cover.jpg', hero: 'store-art/opentmf/hero.jpg', logo: 'store-art/opentmf/logo.png' },
+  },
+  {
     id: 'tm-turbo', name: 'Trackmania Turbo', short: 'Turbo', family: 'turbo', year: 2016, steamAppId: 375900,
     gradient: 'linear-gradient(135deg,#f5b700,#1a0f00)', modSystem: 'None',
     store: { label: 'Steam', url: 'https://store.steampowered.com/app/375900/' },

@@ -94,6 +94,8 @@ fn after_page_load<R: Runtime>(app: &AppHandle<R>, page_host: &str) {
         *prev = Some(now);
         changed
     };
+    let hosts: Vec<&str> = changed.iter().flat_map(|d| hosts_of_cookie_domain(d)).collect();
+    crate::tmxupload::app::sign_in_changed(app, &hosts, page_host);
     let mut stale = STALE_HOSTS.lock().unwrap_or_else(|e| e.into_inner());
     for d in &changed {
         for h in hosts_of_cookie_domain(d) {
@@ -455,6 +457,10 @@ fn builder<R: Runtime>(app: &AppHandle<R>, url: Url) -> WebviewBuilder<R> {
         })
 }
 
+/// The view's browser process ended: show() closes it and makes a new one.
+static VIEW_GONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static CRASHES: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+
 pub fn show<R: Runtime>(app: &AppHandle<R>, mode: &str, game: &str, site: &str, url: Option<String>, x: f64, y: f64, w: f64, h: f64) -> Result<String, String> {
     let st = app.state::<AppState>();
     let changed = {
@@ -475,6 +481,11 @@ pub fn show<R: Runtime>(app: &AppHandle<R>, mode: &str, game: &str, site: &str, 
     }
     let pos = LogicalPosition::new(x, y);
     let size = LogicalSize::new(w.max(1.0), h.max(1.0));
+    if VIEW_GONE.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        if let Some(dead) = app.get_webview(LABEL) {
+            let _ = dead.close();
+        }
+    }
     match app.get_webview(LABEL) {
         Some(wv) => {
             if changed || st.web_force_nav.swap(false, std::sync::atomic::Ordering::Relaxed) {
@@ -486,7 +497,16 @@ pub fn show<R: Runtime>(app: &AppHandle<R>, mode: &str, game: &str, site: &str, 
         }
         None => {
             let window = app.get_window("main").ok_or("no main window")?;
-            window.add_child(builder(app, parsed), pos, size).map_err(|e| e.to_string())?;
+            let view = window.add_child(builder(app, parsed), pos, size).map_err(|e| e.to_string())?;
+            let a = app.clone();
+            crate::webguard::watch(&view, move || {
+                VIEW_GONE.store(true, std::sync::atomic::Ordering::SeqCst);
+                let again = crate::webguard::try_again(&mut CRASHES.lock().unwrap_or_else(|e| e.into_inner()), crate::tmxupload::now_ms());
+                let a = a.clone();
+                std::thread::spawn(move || {
+                    let _ = a.emit_to("main", "web-gone", serde_json::json!({ "again": again, "reason": crate::webguard::reason() }));
+                });
+            });
             // Load the installed add-ons into the new view's profile (and drop unknown ones).
             let a = app.clone();
             std::thread::spawn(move || {

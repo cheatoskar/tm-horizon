@@ -31,6 +31,14 @@ test('committed fixtures verify the same way the launcher must', () => {
   assert.throws(() => verifyIndex(bad, [keys.hubPublicKey]), /not a signed hub index/);
 });
 
+test('an index with an opentmf block verifies and keeps the rest as it was', () => {
+  const p = verifyIndex(fx('with-opentmf.json'), [keys.hubPublicKey]);
+  const plain = verifyIndex(fx('valid.json'), [keys.hubPublicKey]);
+  assert.deepEqual({ ...p, opentmf: undefined }, { ...plain, opentmf: undefined });
+  assert.equal(p.opentmf?.game, 'OpenTMF');
+  assert.deepEqual(Object.keys(p.opentmf!.products['wr-hunter']!.versions), ['0.2.3+windows-x64']);
+});
+
 test('author signatures', () => {
   const a = loadSigningKey(RFC8032_TEST2_SEED);
   const sha = 'c'.repeat(64);

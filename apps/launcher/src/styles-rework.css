@@ -35,6 +35,8 @@
 .set-layout .panel .setrow:last-child { padding-bottom: 10px; }
 .set-layout .setrow > svg:first-child { flex: 0 0 18px; margin-right: 14px; }
 .set-layout .setrow > .grow { padding-right: 20px; }
+/* Two controls next to each other in a row (the row itself has no gap). */
+.set-layout .setrow > :is(.btn, select, .text-in) + :is(.btn, select, .text-in) { margin-left: 8px; }
 .set-layout .setrow > .set-ctl { flex: 0 0 var(--set-ctl-w, 340px); width: var(--set-ctl-w, 340px); display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
 .set-layout .set-ctl select.text-in, .set-layout .set-ctl input.text-in { flex: 0 1 220px; min-width: 0; }
 .set-layout .set-ctl input.text-in { flex: 1 1 auto; }

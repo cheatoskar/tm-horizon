@@ -40,14 +40,18 @@ pub const GAME_SWITCH_API: u32 = 1;
 pub const GAP_MS: u64 = 2_000;
 /// How long the game's autosave (no inputs, validable="0") waits for a full copy of the same run.
 pub const WEAK_HOLD_MS: u64 = 20_000;
-/// Retry delays after a transient failure (network, 5xx, 429); after the last one the job fails.
-pub const BACKOFF_S: [u64; 5] = [10, 30, 120, 300, 900];
-/// Not signed in: checked again this often (one page load on the exchange).
-pub const SIGNIN_RETRY_S: u64 = 90;
+/// Retry delays after a transient failure (network, 5xx, 429); after the last one the job fails. Short at first:
+/// TMX's own errors are often gone on the next try (tester report 2026-12-23).
+pub const BACKOFF_S: [u64; 7] = [5, 15, 30, 60, 120, 300, 900];
+/// Not signed in: the exchange is asked again after this (one page load per exchange, however many replays wait),
+/// then less and less often. A sign-in in TM Horizon's browser wakes the replays at once.
+pub const SIGNIN_RETRY_S: [u64; 4] = [90, 180, 300, 900];
 /// Largest replay handed to the uploader.
 pub const MAX_REPLAY: usize = 8 << 20;
 const HISTORY_MAX: usize = 100;
 const DONE_MAX: usize = 4000;
+/// How far ahead a saved time may be before it counts as wrong (small clock corrections happen all the time).
+const CLOCK_SLACK_MS: u64 = 5_000;
 const MOD_WAIT_S: u64 = 25;
 
 pub fn now_ms() -> u64 {
@@ -169,6 +173,21 @@ impl Config {
     /// Handled before: by file hash or by run (map + time).
     pub fn is_done(&self, sha: &str, bytes: &[u8]) -> bool {
         self.done.iter().any(|d| d == sha) || run_key(bytes).is_some_and(|k| self.done.contains(&k))
+    }
+    /// A watermark in the future (the PC's clock was ahead once, e.g. after booting another system) would hide every
+    /// new replay until that time comes, without a word. Then the last hour is looked at again; what was handled
+    /// stays handled (`done`).
+    pub fn mend_clock(&mut self, now: u64) -> bool {
+        let mut mended = false;
+        for g in self.games.values_mut() {
+            for t in [&mut g.since, &mut g.scanned] {
+                if *t > now + CLOCK_SLACK_MS {
+                    *t = now.saturating_sub(3_600_000);
+                    mended = true;
+                }
+            }
+        }
+        mended
     }
     /// Moves the folder watermark of `game` forward (never back).
     pub fn mark_scanned(&mut self, game: &str, upto: u64) -> bool {
@@ -388,6 +407,8 @@ pub struct Queue {
     pub jobs: Vec<Job>,
     pub last_upload_ms: u64,
     next_id: u64,
+    /// Exchanges that answered "signed out", and how often in a row.
+    signed_out: BTreeMap<String, u32>,
 }
 
 /// Same run (map + time) whatever the file: the copy the 100% TMX mod offers and the one in the
@@ -444,7 +465,8 @@ impl Queue {
             .iter()
             .enumerate()
             .filter(|(_, j)| j.due_ms <= now && !(now < j.created_ms + WEAK_HOLD_MS && weak_copy(&j.bytes)))
-            .min_by_key(|(_, j)| (j.due_ms, j.id))
+            // A new replay goes before the ones that already had a try.
+            .min_by_key(|(_, j)| (j.state != "waiting", j.due_ms, j.id))
             .map(|(i, _)| i)
     }
 
@@ -463,17 +485,30 @@ impl Queue {
     pub fn apply(&mut self, id: u64, out: Outcome, now: u64) -> Option<HistoryEntry> {
         let i = self.jobs.iter().position(|j| j.id == id)?;
         self.last_upload_ms = now;
+        let site = self.jobs[i].site.clone();
+        if out == Outcome::SignIn {
+            // One question per exchange, not one per replay: every replay of it waits for the same next look
+            // (before, each one asked TMX every 90 s, up to about a thousand page loads a day here).
+            let n = self.signed_out.entry(site.clone()).or_default();
+            let wait = SIGNIN_RETRY_S[(*n as usize).min(SIGNIN_RETRY_S.len() - 1)];
+            *n = n.saturating_add(1);
+            for j in self.jobs.iter_mut().filter(|j| j.site == site && (j.id == id || j.state != "uploading")) {
+                j.state = "signin".into();
+                j.detail = Some(format!("Sign in to {site} in TM Horizon's browser"));
+                j.due_ms = now + wait * 1000;
+                j.attempts = 0;
+            }
+            return None;
+        }
+        if !matches!(out, Outcome::Retry(_)) {
+            self.signed_out.remove(&site);
+        }
         let (result, detail, link) = {
             let j = &mut self.jobs[i];
             match out {
                 Outcome::Done { link, track } => ("ok", format!("Uploaded{}", track.map(|t| format!(" to {t}")).unwrap_or_default()), link),
                 Outcome::Refused(d) => ("refused", d, None),
-                Outcome::SignIn => {
-                    j.state = "signin".into();
-                    j.detail = Some(format!("Sign in to {} in TM Horizon's browser", j.site));
-                    j.due_ms = now + SIGNIN_RETRY_S * 1000;
-                    return None;
-                }
+                Outcome::SignIn => return None, // handled above
                 Outcome::Retry(d) => {
                     j.attempts += 1;
                     if let Some(s) = BACKOFF_S.get(j.attempts as usize - 1) {
@@ -490,9 +525,11 @@ impl Queue {
         Some(history_of(&j, result, &detail, link, now))
     }
 
-    /// The user signed in (or asked to retry): waiting jobs go now.
-    pub fn wake_signin(&mut self, now: u64) {
-        for j in self.jobs.iter_mut().filter(|j| j.state == "signin") {
+    /// The user signed in to `site` (None: asked to retry all): its waiting jobs go now.
+    pub fn wake_signin(&mut self, site: Option<&str>, now: u64) {
+        let hit = |s: &str| site.is_none_or(|x| x == s);
+        self.signed_out.retain(|s, _| !hit(s));
+        for j in self.jobs.iter_mut().filter(|j| j.state == "signin" && hit(&j.site)) {
             j.due_ms = now;
         }
     }
@@ -545,7 +582,9 @@ pub fn classify(host: &str, r: &Raw) -> Outcome {
             track: r.track_name.clone().filter(|t| !t.is_empty()),
         },
         "upload" => match st {
-            401 | 403 => Outcome::SignIn,
+            // The upload page was just there, so the sign-in is fine and TMX itself said no: said as such and tried
+            // again, not "sign in" (that waited without a word although the player was signed in).
+            401 | 403 => transient(r.detail.as_deref().filter(|d| !d.trim().is_empty()).unwrap_or("TMX did not take the upload")),
             408 | 429 | 0 => transient("TMX busy"),
             s if s >= 500 => transient("TMX error"),
             _ => Outcome::Refused(r.detail.clone().filter(|d| !d.trim().is_empty()).unwrap_or_else(|| format!("TMX refused the replay ({st})"))),
@@ -698,9 +737,15 @@ pub fn watch_dirs(install: &Path) -> Vec<PathBuf> {
     vec![r.join("Autosaves"), r.clone(), r.join("My Replays")]
 }
 
+/// A game's folders, each once and never a blocked one, in the given order.
+pub fn copies_of(dirs: impl Iterator<Item = PathBuf>) -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    dirs.filter(|d| !crate::fsx::blocked(d) && seen.insert(crate::fsx::norm(d))).collect()
+}
+
 /// The game whose install folder holds `path` (manual uploads: the picker may still show another game).
-pub fn game_for_path(folders: &BTreeMap<String, PathBuf>, path: &Path) -> Option<String> {
-    folders.iter().find(|(_, dir)| crate::fsx::is_inside(path, dir)).map(|(g, _)| g.clone())
+pub fn game_for_path(folders: &BTreeMap<String, Vec<PathBuf>>, path: &Path) -> Option<String> {
+    folders.iter().find(|(_, dirs)| dirs.iter().any(|d| crate::fsx::is_inside(path, d))).map(|(g, _)| g.clone())
 }
 
 /// New replay files in `dirs`: written after `since_ms`, not seen before, at least 2 s old (so
@@ -921,8 +966,9 @@ pub struct Inner {
     pub log_pos: HashMap<String, u64>,
     /// Mod job ids taken from the bridge (it keeps offering a job until /v1/result).
     pub pulled: HashSet<String>,
-    /// Folders per legacy game (from the scan), for the UI and the watcher.
-    pub folders: BTreeMap<String, PathBuf>,
+    /// Folders per game, for the UI and the watcher: every copy of a legacy game (the one Play starts first,
+    /// separate installations too), the shared replay folder of TMNF / TMUF.
+    pub folders: BTreeMap<String, Vec<PathBuf>>,
 }
 
 pub struct Service {
@@ -1018,6 +1064,10 @@ impl Service {
     /// Same for a replay that is already read.
     pub fn enqueue_bytes(&self, game: &str, file_name: &str, bytes: Vec<u8>, source: &str, time_hint: Option<i64>) -> Result<(), String> {
         let site = site_of_game(game).ok_or("No TMX site for this game")?;
+        // Before upload_names: that may build another name from the header.
+        if is_tmvs_copy(file_name) {
+            return Err(TMVS_COPY.into());
+        }
         if bytes.len() > MAX_REPLAY {
             return Err("Replay too large".into());
         }
@@ -1100,6 +1150,7 @@ impl Service {
         let dirs = crate::tmxfolder::forever_dirs(docs);
         let (tmnf_on, tmuf_on, tmnf_off, since, mut seen) = {
             let mut i = self.inner.lock().unwrap();
+            i.cfg.mend_clock(now);
             let on = |g: &str| i.cfg.enabled(g);
             // Both games share the folder: from the earliest point either still needs.
             let since = ["tmnf", "tmuf"].iter().filter(|g| on(g)).filter_map(|g| i.cfg.games.get(*g).map(|c| c.scan_from())).min();
@@ -1165,22 +1216,25 @@ impl Service {
     /// scan, `Inner::folders`). Returns how many replays were queued.
     pub fn scan_legacy(&self, now: u64) -> usize {
         let (games, folders) = {
-            let i = self.inner.lock().unwrap();
+            let mut i = self.inner.lock().unwrap();
+            i.cfg.mend_clock(now);
             let g: Vec<(String, u64)> = GAMES.iter().filter(|g| !mod_game(g)).filter_map(|g| i.cfg.games.get(*g).filter(|c| c.enabled).map(|c| (g.to_string(), c.scan_from()))).collect();
             (g, i.folders.clone())
         };
         let mut queued = 0;
         for (game, since) in games {
-            let Some(install) = folders.get(&game) else { continue };
+            // Every copy of the game: the player may drive in another one than Play starts here.
+            let Some(copies) = folders.get(&game).filter(|c| !c.is_empty()) else { continue };
             let mut found: Vec<(PathBuf, &'static str)> = vec![];
             let mut seen = std::mem::take(&mut self.inner.lock().unwrap().seen);
-            for p in scan_new(&watch_dirs(install), since, now, &mut seen) {
+            let dirs: Vec<PathBuf> = copies.iter().flat_map(|c| watch_dirs(c)).collect();
+            for p in scan_new(&dirs, since, now, &mut seen) {
                 found.push((p, "folder"));
             }
             self.inner.lock().unwrap().seen = seen;
             // Horizon Host: REPLAY_SAVED lines in its newest log (only new lines; after a restart the replay's
             // own time still has to be past the saved watermark).
-            if let Some(log) = host_log(install) {
+            for log in copies.iter().filter_map(|c| host_log(c)) {
                 let key = crate::fsx::norm(&log);
                 let len = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
                 let pos = self.inner.lock().unwrap().log_pos.get(&key).copied();
@@ -1255,6 +1309,9 @@ pub fn make_job(game: &str, site: &str, file_name: &str, map: String, time_ms: O
 /// Automatic sources only queue for a game whose switch is on (checked under the lock, so a switch-off during a
 /// folder scan or a TMX lookup still wins). "Upload replay..." by hand is a single explicit upload and needs no switch.
 pub fn admit(i: &mut Inner, job: Job, manual: bool, now: u64) -> Result<Option<u64>, String> {
+    if is_tmvs_copy(&job.file_name) {
+        return Err(TMVS_COPY.into());
+    }
     if !manual && !i.cfg.enabled(&job.game) {
         return Err(SWITCHED_OFF.into());
     }
@@ -1262,6 +1319,15 @@ pub fn admit(i: &mut Inner, job: Job, manual: bool, now: u64) -> Result<Option<u
         return Ok(None);
     }
     Ok(i.queue.push(job, now))
+}
+
+const TMVS_COPY: &str = "A smoothed copy made by TMVS for videos, not a run: never uploaded";
+
+/// TMVS writes `<name> (TMVS smooth).Replay.Gbx` (also `(TMVS smooth 2)`, older tests `(TMVS 100Hz)`) next to the
+/// original. It is a processed copy for videos and must never reach TMX, not even by hand.
+pub fn is_tmvs_copy(file_name: &str) -> bool {
+    let n = file_name.to_lowercase();
+    n.contains("(tmvs smooth") || n.contains("(tmvs 100hz")
 }
 
 const SWITCHED_OFF: &str = "Auto-upload turned off";
@@ -1307,7 +1373,7 @@ pub fn status_of(i: &Inner, now: u64) -> Status {
                 enabled: i.cfg.enabled(g),
                 off_by_game: i.cfg.games.get(*g).is_some_and(|c| !c.enabled && c.off_by_game),
                 source: if mod_game(g) { "mod" } else { "folder" }.into(),
-                folder: i.folders.get(*g).map(|p| p.to_string_lossy().into_owned()),
+                folder: i.folders.get(*g).and_then(|p| p.first()).map(|p| p.to_string_lossy().into_owned()),
             })
             .collect(),
         confirmed: i.cfg.confirmed,
@@ -1341,20 +1407,31 @@ pub fn status_of(i: &Inner, now: u64) -> Status {
 /// answer, refusals included (Competition Patch rules, slower than the record), stays as it is.
 /// Returns the exchange that answered last and its outcome.
 /// `alt_ok`: the other exchange may be tried (not when the player switched that game off).
-pub fn upload_on_track_site(up: &dyn Uploader, host: String, name: &str, bytes: &[u8], alt_ok: bool) -> (String, Outcome) {
-    let out = match up.upload(&host, name, bytes) {
-        Ok(raw) => classify(&host, &raw),
-        Err(e) => Outcome::Retry(e),
+pub fn upload_on_track_site(up: &dyn Uploader, host: String, name: &str, bytes: &[u8], alt_ok: bool) -> (String, Outcome, bool) {
+    // Third value: the upload page handed out its form, so the player is signed in there, whatever came after.
+    let send = |host: &str| match up.upload(host, name, bytes) {
+        Ok(raw) => (classify(host, &raw), raw.stage == "upload"),
+        Err(e) => (Outcome::Retry(e), false),
     };
-    let Outcome::Refused(d) = &out else { return (host, out) };
-    let Some(alt) = other_forever(&host).filter(|_| alt_ok && track_not_on_site(d)) else { return (host, out) };
-    let alt_out = match up.upload(alt, name, bytes) {
-        Ok(raw) => classify(alt, &raw),
-        Err(e) => Outcome::Retry(e),
-    };
+    let (out, signed_in) = send(&host);
+    let Outcome::Refused(d) = &out else { return (host, out, signed_in) };
+    let Some(alt) = other_forever(&host).filter(|_| alt_ok && track_not_on_site(d)) else { return (host, out, signed_in) };
+    let (alt_out, alt_in) = send(alt);
     match &alt_out {
-        Outcome::Refused(d2) if track_not_on_site(d2) => (host, out),
-        _ => (alt.to_string(), alt_out),
+        Outcome::Refused(d2) if track_not_on_site(d2) => (host, out, signed_in),
+        _ => (alt.to_string(), alt_out, alt_in),
+    }
+}
+
+/// What the game shows when a replay has to wait after its first try: (title, text).
+pub fn wait_note(j: &Job, first_try: bool, out: &Outcome) -> Option<(&'static str, String)> {
+    if !first_try {
+        return None;
+    }
+    match out {
+        Outcome::SignIn => Some(("Replay not uploaded yet", format!("Sign in to {} in TM Horizon", j.site))),
+        Outcome::Retry(why) => Some(("Replay not uploaded yet", format!("{why}. Trying again"))),
+        _ => None,
     }
 }
 
@@ -1364,19 +1441,23 @@ pub type Tell = (u16, String, bool, String);
 /// One worker step: uploads the next due job with `up`. Returns (did something, mod result to post).
 pub fn step(svc: &Service, up: &dyn Uploader) -> (bool, Option<Tell>) {
     let now = now_ms();
-    let (id, host, name, bytes, alt_ok) = {
+    let (id, host, name, bytes, alt_ok, first_try) = {
         let mut i = svc.inner.lock().unwrap();
         let Some(ix) = i.queue.next_due(now) else { return (false, None) };
         // Last check before anything goes out, against the saved state: the game's switch is still on, and the
         // replay was not handled already (a queue restored after a crash, a second copy of a run that went).
-        let (manual, off, done) = {
+        let (manual, off, done, copy) = {
             let j = &i.queue.jobs[ix];
-            (j.source == "manual", !i.cfg.enabled(&j.game), i.cfg.is_done(&j.sha, &j.bytes))
+            (j.source == "manual", !i.cfg.enabled(&j.game), i.cfg.is_done(&j.sha, &j.bytes), is_tmvs_copy(&j.file_name) || is_tmvs_copy(&j.map))
         };
-        if !manual && (off || done) {
+        if copy || (!manual && (off || done)) {
             let j = i.queue.jobs.remove(ix);
-            let why = if off { format!("Auto-upload to {} is off in TM Horizon", j.site) } else { "TM Horizon already has this replay".into() };
-            if off {
+            if copy {
+                // Queued by a version before 0.5.9.
+                i.cfg.add_history(history_of(&j, "skipped", TMVS_COPY, None, now));
+            }
+            let why = if copy { TMVS_COPY.into() } else if off { format!("Auto-upload to {} is off in TM Horizon", j.site) } else { "TM Horizon already has this replay".into() };
+            if off && !copy {
                 i.cfg.add_history(history_of(&j, "skipped", SWITCHED_OFF, None, now));
             }
             let tell = match &j.mod_ref {
@@ -1394,10 +1475,11 @@ pub fn step(svc: &Service, up: &dyn Uploader) -> (bool, Option<Tell>) {
             other_forever(site).and_then(game_of_site).is_some_and(|g| i.cfg.switched_off(g))
         };
         let j = &mut i.queue.jobs[ix];
+        let first_try = j.state == "waiting" && j.attempts == 0;
         j.state = "uploading".into();
-        (j.id, j.site.clone(), j.file_name.clone(), j.bytes.clone(), manual || !switched_off_alt)
+        (j.id, j.site.clone(), j.file_name.clone(), j.bytes.clone(), manual || !switched_off_alt, first_try)
     };
-    let (host, out) = upload_on_track_site(up, host, &name, &bytes, alt_ok);
+    let (host, out, signed_in) = upload_on_track_site(up, host, &name, &bytes, alt_ok);
     let now = now_ms();
     let mut i = svc.inner.lock().unwrap();
     // the job goes on (history, sign-in wait, retries) on the exchange the track is on
@@ -1406,8 +1488,14 @@ pub fn step(svc: &Service, up: &dyn Uploader) -> (bool, Option<Tell>) {
     }
     if out == Outcome::SignIn {
         i.signin.insert(host.clone());
-    } else if i.signin.remove(&host) {
-        i.queue.wake_signin(now);
+    } else if signed_in && i.signin.remove(&host) {
+        i.queue.wake_signin(Some(&host), now);
+    }
+    // The first time a replay has to wait, the game says so (before, nothing showed until it went up or failed for good).
+    if let Some(j) = i.queue.jobs.iter().find(|j| j.id == id) {
+        if let Some((title, text)) = wait_note(j, first_try, &out) {
+            crate::clientbridge::notify_upload_waits(&j.game, title, &text);
+        }
     }
     // The mod's overlay hears the first final answer (or that a sign-in is needed).
     let mut tell = None;
@@ -1478,6 +1566,11 @@ pub fn take_mod_job(svc: &Service, port: u16, job: ModJob, bytes: Result<Vec<u8>
     if !i.cfg.enabled(game) {
         return skip(&mut *i, format!("Auto-upload to {host} is off in TM Horizon"));
     }
+    if !job.verified && !mod_game(game) {
+        // Original, Sunrise and ESWC: the module cannot always find the map in the file, but the replay folder and the
+        // host log bring the same replay anyway. "Not uploaded" here was wrong (seen 2026-12-23, RaceA3 on TMO).
+        return Some((port, job.id.clone(), true, "TM Horizon takes it from the replay folder.".into()));
+    }
     if !job.verified {
         return skip(&mut *i, "Not uploaded: the replay could not be matched to this map".into());
     }
@@ -1513,6 +1606,23 @@ pub fn take_mod_job(svc: &Service, port: u16, job: ModJob, bytes: Result<Vec<u8>
             let why = (i.cfg.history.len() > before).then(|| i.cfg.history[0].detail.clone());
             Some((port, job.id.clone(), false, why.unwrap_or_else(|| "TM Horizon already has this replay".into())))
         }
+    }
+}
+
+/// The ManiaExchange account page every exchange signs in through (`https://<exchange>/login` leads there).
+pub const ACCOUNT_HOST: &str = "account.mania.exchange";
+
+/// Where a silent `https://<host>/login` got to. The exchanges share one ManiaExchange account: while the player is
+/// signed in there, that page leads straight back to the exchange, signed in. Some(true): back on `host`.
+/// Some(false): the account page asks for name and password, only the player can do that. None: still on the way.
+pub fn renew_step(host: &str, url: &str) -> Option<bool> {
+    let u = url::Url::parse(url).ok()?;
+    let path = u.path().to_ascii_lowercase();
+    match u.host_str()? {
+        // The page this started from may report late.
+        h if h == host && path != "/replayupload" => Some(true),
+        ACCOUNT_HOST if path.starts_with("/login") => Some(false),
+        _ => None,
     }
 }
 
@@ -1640,10 +1750,17 @@ pub mod app {
     enum WvMsg {
         Loaded(String),
         Result(String, String),
+        /// The browser process behind the view ended (webguard.rs).
+        Gone,
     }
 
     static CHANNEL: Mutex<Option<std::sync::mpsc::Sender<WvMsg>>> = Mutex::new(None);
     static RUN_LOCK: Mutex<()> = Mutex::new(());
+    /// The hidden view is dead or stuck: close it and make a new one before the next page.
+    static VIEW_GONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// When the account page last asked for a password: not tried again for a while (a sign-in clears it).
+    static ACCOUNT_OUT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    const ACCOUNT_RETRY: Duration = Duration::from_secs(600);
 
     fn deliver(m: WvMsg) {
         if let Some(tx) = CHANNEL.lock().unwrap().as_ref() {
@@ -1654,18 +1771,24 @@ pub mod app {
     /// Uploads through a hidden webview on the embedded browser's profile.
     pub struct WebUploader<R: Runtime> {
         pub app: AppHandle<R>,
+        /// The page of this job was already handed the replay (a crash after that is not repeated at once).
+        sent: std::sync::atomic::AtomicBool,
     }
 
     impl<R: Runtime> WebUploader<R> {
         pub fn new(app: AppHandle<R>) -> Self {
-            WebUploader { app }
+            WebUploader { app, sent: Default::default() }
         }
 
         fn view(&self, url: Url) -> Result<tauri::Webview<R>, String> {
             if let Some(w) = self.app.get_webview(LABEL) {
-                w.navigate(url).map_err(|e| e.to_string())?;
-                return Ok(w);
+                if !VIEW_GONE.load(std::sync::atomic::Ordering::SeqCst) {
+                    w.navigate(url).map_err(|e| e.to_string())?;
+                    return Ok(w);
+                }
+                let _ = w.close();
             }
+            VIEW_GONE.store(false, std::sync::atomic::Ordering::SeqCst);
             let window = self.app.get_window("main").ok_or("no main window")?;
             let b = WebviewBuilder::new(LABEL, WebviewUrl::External(url)).data_directory(crate::web::profile_dir(&self.app));
             // Same WebView2 environment options as the embedded browser (one profile, one environment).
@@ -1679,7 +1802,7 @@ pub mod app {
                         deliver(WvMsg::Result(nonce, data));
                         return false;
                     }
-                    u.scheme() == "about" || (u.scheme() == "https" && u.host_str().is_some_and(|h| site_host(h).is_some()))
+                    u.scheme() == "about" || (u.scheme() == "https" && u.host_str().is_some_and(|h| site_host(h).is_some() || h == ACCOUNT_HOST))
                 })
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .on_download(|_, _| false)
@@ -1690,11 +1813,14 @@ pub mod app {
                 });
             let w = window.add_child(b, LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0)).map_err(|e| e.to_string())?;
             let _ = w.hide();
+            crate::webguard::watch(&w, || {
+                VIEW_GONE.store(true, std::sync::atomic::Ordering::SeqCst);
+                deliver(WvMsg::Gone);
+            });
             Ok(w)
         }
 
         fn run(&self, host: &str, file_name: &str, bytes: Option<&[u8]>) -> Result<Raw, String> {
-            use base64::Engine;
             if site_host(host) != Some(host) {
                 return Err("not an exchange".into());
             }
@@ -1702,6 +1828,62 @@ pub mod app {
             let _g = RUN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             let (tx, rx) = std::sync::mpsc::channel();
             *CHANNEL.lock().unwrap() = Some(tx);
+            self.sent.store(false, std::sync::atomic::Ordering::SeqCst);
+            let mut first = self.ask(&rx, host, file_name, bytes);
+            // Crashed before anything was sent: a new view, once. Later failures wait for the queue's next try.
+            if first.is_err() && VIEW_GONE.load(std::sync::atomic::Ordering::SeqCst) && !self.sent.load(std::sync::atomic::Ordering::SeqCst) {
+                first = self.ask(&rx, host, file_name, bytes);
+            }
+            let r = first.and_then(|raw| {
+                // Signed out of this exchange only (seen about a week after the sign-in): the shared account signs in again.
+                if raw.stage == "token" && classify(host, &raw) == Outcome::SignIn && self.renew(&rx, host) {
+                    return self.ask(&rx, host, file_name, bytes);
+                }
+                Ok(raw)
+            });
+            *CHANNEL.lock().unwrap() = None;
+            if r.is_err() {
+                // "did not load" too: whatever is wrong with this view, the next try gets a new one.
+                VIEW_GONE.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            if let Some(w) = self.app.get_webview(LABEL) {
+                let _ = w.navigate(Url::parse("about:blank").unwrap());
+            }
+            r
+        }
+
+        /// Opens the exchange's login page in the hidden view. True: the ManiaExchange account was still signed in
+        /// and the exchange took it. Nothing is typed or read here; a page that wants a password ends it.
+        fn renew(&self, rx: &std::sync::mpsc::Receiver<WvMsg>, host: &str) -> bool {
+            if ACCOUNT_OUT.lock().unwrap().is_some_and(|t| t.elapsed() < ACCOUNT_RETRY) {
+                return false;
+            }
+            let Ok(url) = Url::parse(&format!("https://{host}/login")) else { return false };
+            if self.view(url).is_err() {
+                return false;
+            }
+            let deadline = std::time::Instant::now() + Duration::from_secs(30);
+            loop {
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                match rx.recv_timeout(left) {
+                    Ok(WvMsg::Loaded(u)) => match renew_step(host, &u) {
+                        Some(true) => return true,
+                        Some(false) => {
+                            *ACCOUNT_OUT.lock().unwrap() = Some(std::time::Instant::now());
+                            return false;
+                        }
+                        None => continue,
+                    },
+                    Ok(WvMsg::Gone) => return false,
+                    Ok(_) => continue,
+                    Err(_) => return false,
+                }
+            }
+        }
+
+        /// Opens the upload page and runs the script there once.
+        fn ask(&self, rx: &std::sync::mpsc::Receiver<WvMsg>, host: &str, file_name: &str, bytes: Option<&[u8]>) -> Result<Raw, String> {
+            use base64::Engine;
             let url = Url::parse(&format!("https://{host}/replayupload")).map_err(|e| e.to_string())?;
             let w = self.view(url)?;
             let deadline = std::time::Instant::now() + Duration::from_secs(45);
@@ -1709,26 +1891,26 @@ pub mod app {
             loop {
                 let left = deadline.saturating_duration_since(std::time::Instant::now());
                 match rx.recv_timeout(left) {
-                    Ok(WvMsg::Loaded(u)) if Url::parse(&u).ok().and_then(|u| u.host_str().map(String::from)).as_deref() == Some(host) => break,
+                    Ok(WvMsg::Loaded(u)) if Url::parse(&u).is_ok_and(|u| u.host_str() == Some(host) && u.path().eq_ignore_ascii_case("/replayupload")) => break,
+                    Ok(WvMsg::Gone) => return Err(crate::webguard::reason()),
                     Ok(_) => continue,
                     Err(_) => return Err(format!("{host} did not load")),
                 }
             }
             let nonce = format!("{:x}{:x}", now_ms(), std::process::id() as u64 ^ (bytes.map(|b| b.len()).unwrap_or(7) as u64));
             let b64 = bytes.map(|b| base64::engine::general_purpose::STANDARD.encode(b));
+            self.sent.store(bytes.is_some(), std::sync::atomic::Ordering::SeqCst);
             w.eval(upload_script(&nonce, file_name, b64.as_deref())).map_err(|e| e.to_string())?;
             let deadline = std::time::Instant::now() + Duration::from_secs(120);
-            let out = loop {
+            loop {
                 let left = deadline.saturating_duration_since(std::time::Instant::now());
                 match rx.recv_timeout(left) {
                     Ok(WvMsg::Result(n, data)) if n == nonce => break serde_json::from_str::<Raw>(&data).map_err(|e| format!("bad answer: {e}")),
+                    Ok(WvMsg::Gone) => break Err(crate::webguard::reason()),
                     Ok(_) => continue,
                     Err(_) => break Err("the upload did not answer in time".into()),
                 }
-            };
-            *CHANNEL.lock().unwrap() = None;
-            let _ = w.navigate(Url::parse("about:blank").unwrap());
-            out
+            }
         }
     }
 
@@ -1749,13 +1931,22 @@ pub mod app {
     /// Starts/stops the handover endpoint with the switches; refreshes the legacy folders.
     fn sync<R: Runtime>(app: &AppHandle<R>) {
         let svc = app.state::<Service>();
-        let folders: BTreeMap<String, PathBuf> = {
+        let folders: BTreeMap<String, Vec<PathBuf>> = {
             let st = app.state::<AppState>();
-            let mut m: BTreeMap<String, PathBuf> = GAMES.iter().filter(|g| !mod_game(g)).filter_map(|g| st.install_dir(g).map(|d| (g.to_string(), d))).collect();
+            let instances = crate::instances::list(&st.data_dir);
+            let mut m: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+            for g in GAMES.iter().filter(|g| !mod_game(g)) {
+                let other = crate::horizoncmds::installs_of(&st, g).into_iter().map(|i| PathBuf::from(i.path));
+                let own = instances.iter().filter(|i| i.game == *g).map(|i| PathBuf::from(&i.path));
+                let l = copies_of(st.install_dir(g).into_iter().chain(other).chain(own));
+                if !l.is_empty() {
+                    m.insert(g.to_string(), l);
+                }
+            }
             // TMNF / TMUF: the shared replay folder in Documents (shown in the settings).
             if let Some(docs) = crate::platform::documents_dir() {
                 for g in ["tmnf", "tmuf"] {
-                    m.insert(g.into(), crate::tmxfolder::forever_dirs(&docs).remove(1));
+                    m.insert(g.into(), vec![crate::tmxfolder::forever_dirs(&docs).remove(1)]);
                 }
             }
             m
@@ -1964,12 +2155,39 @@ pub mod app {
         Ok(picked.and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()))
     }
 
+    /// The player opened `page` in the embedded browser, and the sign-in to `hosts` changed: replays that wait
+    /// for one of them are tried now. The page itself counts too (at most every 30 s), because signing in again
+    /// after an expired session does not always change which cookies there are.
+    pub fn sign_in_changed<R: Runtime>(app: &AppHandle<R>, hosts: &[&str], page: &str) {
+        let svc = app.state::<Service>();
+        let woke = {
+            let mut i = svc.inner.lock().unwrap();
+            let mut any = false;
+            let now = now_ms();
+            let exchange = |h: &str| site_host(h) == Some(h);
+            if hosts.iter().any(|h| exchange(h)) {
+                // One account for all exchanges: after a sign-in to one the others can sign in by themselves (renew).
+                *ACCOUNT_OUT.lock().unwrap() = None;
+                any = i.queue.jobs.iter().any(|j| j.state == "signin");
+                i.queue.wake_signin(None, now);
+            } else if exchange(page) && now >= i.queue.last_upload_ms + 30_000 && i.queue.jobs.iter().any(|j| j.state == "signin" && j.site == page) {
+                *ACCOUNT_OUT.lock().unwrap() = None;
+                any = true;
+                i.queue.wake_signin(Some(page), now);
+            }
+            any
+        };
+        if woke {
+            emit(app);
+        }
+    }
+
     /// Retries jobs that wait for a sign-in (after the user signed in).
     #[tauri::command(async)]
     pub fn tmx_upload_retry<R: Runtime>(app: AppHandle<R>, svc: State<Service>) -> Status {
         {
             let mut i = svc.inner.lock().unwrap();
-            i.queue.wake_signin(now_ms());
+            i.queue.wake_signin(None, now_ms());
             for j in i.queue.jobs.iter_mut().filter(|j| j.state == "retry") {
                 j.due_ms = 0;
             }
@@ -1990,8 +2208,9 @@ pub mod app {
             let mut i = svc.inner.lock().unwrap();
             if verdict == "signin" {
                 i.signin.insert(host.into());
-            } else if verdict == "ok" && i.signin.remove(host) {
-                i.queue.wake_signin(now_ms());
+            } else if verdict == "ok" {
+                i.signin.remove(host);
+                i.queue.wake_signin(Some(host), now_ms());
             }
         }
         emit(&app);
@@ -2227,7 +2446,7 @@ mod tests {
     fn forever_upload_goes_to_the_exchange_of_the_track() {
         // TMUF via TMLoader reports "tmnf": a TMUF-X track is found on the second try
         let up = SiteUploader { has_track: vec!["tmuf.exchange"], asked: Mutex::new(vec![]) };
-        let (host, out) = upload_on_track_site(&up, "tmnf.exchange".into(), "r.Replay.Gbx", b"x", true);
+        let (host, out, _) = upload_on_track_site(&up, "tmnf.exchange".into(), "r.Replay.Gbx", b"x", true);
         assert_eq!(host, "tmuf.exchange");
         assert_eq!(out, Outcome::Done { link: Some("https://tmuf.exchange/trackshow/5958".into()), track: Some("001_La_Terre".into()) });
         assert_eq!(*up.asked.lock().unwrap(), vec!["tmnf.exchange", "tmuf.exchange"]);
@@ -2236,18 +2455,18 @@ mod tests {
         assert_eq!(upload_on_track_site(&up, "tmuf.exchange".into(), "r", b"x", true).0, "tmnf.exchange");
         // on neither: the first answer stays, one try each
         let up = SiteUploader { has_track: vec![], asked: Mutex::new(vec![]) };
-        let (host, out) = upload_on_track_site(&up, "tmnf.exchange".into(), "r", b"x", true);
+        let (host, out, _) = upload_on_track_site(&up, "tmnf.exchange".into(), "r", b"x", true);
         assert_eq!(host, "tmnf.exchange");
         assert!(matches!(out, Outcome::Refused(d) if track_not_on_site(&d)));
         assert_eq!(up.asked.lock().unwrap().len(), 2);
         // TMX's Competition Patch rule is final: no second exchange
         let up = SiteUploader { has_track: vec!["tmuf.exchange"], asked: Mutex::new(vec![]) };
-        let (_, out) = upload_on_track_site(&up, "tmnf.exchange".into(), "r", b"NADEO", true);
+        let (_, out, _) = upload_on_track_site(&up, "tmnf.exchange".into(), "r", b"NADEO", true);
         assert!(matches!(out, Outcome::Refused(d) if d.contains("Competition Patch")));
         assert_eq!(up.asked.lock().unwrap().len(), 1);
         // the old exchanges have no partner
         let up = SiteUploader { has_track: vec!["tmuf.exchange"], asked: Mutex::new(vec![]) };
-        let (host, _) = upload_on_track_site(&up, "original.tm-exchange.com".into(), "r", b"x", true);
+        let (host, _, _) = upload_on_track_site(&up, "original.tm-exchange.com".into(), "r", b"x", true);
         assert_eq!(host, "original.tm-exchange.com");
         assert_eq!(up.asked.lock().unwrap().len(), 1);
     }
@@ -2273,7 +2492,8 @@ mod tests {
         assert_eq!(classify("tmnf.exchange", &Raw { detail: Some("not faster".into()), ..raw("upload", 400) }), Outcome::Refused("not faster".into()));
         assert!(matches!(classify("x", &raw("upload", 429)), Outcome::Retry(_)));
         assert!(matches!(classify("x", &raw("upload", 503)), Outcome::Retry(_)));
-        assert_eq!(classify("x", &raw("upload", 401)), Outcome::SignIn);
+        // The upload page answered 200 before this: signed in, TMX refuses the upload itself.
+        assert!(matches!(classify("x", &raw("upload", 401)), Outcome::Retry(d) if d.contains("401")));
         assert!(matches!(classify("x", &Raw { stage: "error".into(), detail: Some("Failed to fetch".into()), ..Default::default() }), Outcome::Retry(_)));
     }
 
@@ -2293,9 +2513,9 @@ mod tests {
         assert_eq!(q.next_due(3000), Some(0));
         q.jobs[0].state = "uploading".into();
         assert_eq!(q.next_due(3000), None, "one at a time");
-        // Transient failures back off 10 s, 30 s, ...
+        // Transient failures back off 5 s, 15 s, ...
         assert!(q.apply(a, Outcome::Retry("503".into()), 5000).is_none());
-        assert_eq!(q.jobs[0].due_ms, 15_000);
+        assert_eq!(q.jobs[0].due_ms, 10_000);
         assert_eq!(q.next_due(6000), None, "2 s gap after any upload");
         assert_eq!(q.next_due(7000).map(|i| q.jobs[i].id), Some(b));
         for (n, s) in BACKOFF_S.iter().enumerate().skip(1) {
@@ -2305,16 +2525,79 @@ mod tests {
         }
         let h = q.apply(a, Outcome::Retry("503".into()), 200_000).unwrap();
         assert_eq!(h.result, "failed");
-        assert!(h.detail.starts_with("Gave up after 6 tries"));
+        assert!(h.detail.starts_with("Gave up after 8 tries"));
         // Sign-in: waits without using up tries, wakes when signed in.
         assert!(q.apply(b, Outcome::SignIn, 300_000).is_none());
         assert_eq!(q.jobs[0].state, "signin");
         assert_eq!(q.jobs[0].attempts, 0);
-        q.wake_signin(301_000);
+        q.wake_signin(None, 301_000);
         assert_eq!(q.next_due(303_000), Some(0));
         let h = q.apply(b, Outcome::Refused("slower".into()), 304_000).unwrap();
         assert_eq!((h.result.as_str(), h.detail.as_str()), ("refused", "slower"));
         assert!(q.jobs.is_empty());
+    }
+
+    fn job_on(site: &str, tag: &str) -> Job {
+        let mut j = job(tag);
+        j.site = site.into();
+        j
+    }
+
+    #[test]
+    fn signed_out_asks_once_per_exchange_and_does_not_hold_up_the_others() {
+        // My queue on 2026-12-06: every waiting replay asked TMX every 90 s, 978 page loads in a day.
+        let mut q = Queue::default();
+        for n in 0..50 {
+            q.push(job_on("nations.tm-exchange.com", &format!("n{n}")), 1000);
+        }
+        let mut now = 10_000u64;
+        let mut asked = 0;
+        while now < 24 * 3600 * 1000 {
+            if let Some(i) = q.next_due(now) {
+                asked += 1;
+                let id = q.jobs[i].id;
+                assert!(q.apply(id, Outcome::SignIn, now).is_none());
+            }
+            now += 1000;
+        }
+        assert_eq!(q.jobs.len(), 50, "nothing is dropped");
+        assert!(q.jobs.iter().all(|j| j.state == "signin"));
+        assert!((90..=100).contains(&asked), "about one look per 15 min for the whole exchange, was {asked}");
+        // A new replay for an exchange with a sign-in goes first, also when the others are due as well.
+        q.wake_signin(None, now);
+        let o = q.push(job_on("original.tm-exchange.com", "o"), now).unwrap();
+        assert_eq!(q.next_due(now + 3000).map(|i| q.jobs[i].id), Some(o));
+        // Signed in to one exchange: only its replays wake.
+        q.apply(o, Outcome::SignIn, now + 3000);
+        for j in q.jobs.iter_mut() {
+            j.due_ms = u64::MAX;
+        }
+        q.wake_signin(Some("original.tm-exchange.com"), now + 5000);
+        assert_eq!(q.next_due(now + 9000).map(|i| q.jobs[i].id), Some(o));
+        assert_eq!(q.jobs.iter().filter(|j| j.due_ms != u64::MAX).count(), 1);
+    }
+
+    #[test]
+    fn a_silent_sign_in_ends_on_the_exchange_or_at_the_password() {
+        // The way seen on 2026-12-23 (original.tm-exchange.com, account signed in).
+        let h = "original.tm-exchange.com";
+        assert_eq!(renew_step(h, "https://original.tm-exchange.com/replayupload"), None, "late report of the page before");
+        assert_eq!(renew_step(h, "https://account.mania.exchange/connect/authorize?client_id=firstparty"), None);
+        assert_eq!(renew_step(h, "https://account.mania.exchange/connect/authorize/callback?client_id=firstparty"), None);
+        assert_eq!(renew_step(h, "https://original.tm-exchange.com/login?token=x"), Some(true));
+        assert_eq!(renew_step(h, "https://account.mania.exchange/login?ReturnUrl=x"), Some(false), "password needed");
+        assert_eq!(renew_step(h, "https://tmnf.exchange/"), None);
+        assert_eq!(renew_step(h, "about:blank"), None);
+    }
+
+    #[test]
+    fn the_game_hears_once_that_a_replay_waits() {
+        let j = job_on("original.tm-exchange.com", "a");
+        let (_, text) = wait_note(&j, true, &Outcome::SignIn).unwrap();
+        assert_eq!(text, "Sign in to original.tm-exchange.com in TM Horizon");
+        assert_eq!(wait_note(&j, true, &Outcome::Retry("TMX error (500)".into())).unwrap().1, "TMX error (500). Trying again");
+        assert_eq!(wait_note(&j, false, &Outcome::SignIn), None, "only after the first try");
+        assert_eq!(wait_note(&j, true, &Outcome::Refused("slower".into())), None, "final answers have their own note");
     }
 
     #[test]
@@ -2334,7 +2617,7 @@ mod tests {
         assert_eq!(up.check("tmnf.exchange").map(|r| classify("tmnf.exchange", &r)).unwrap(), Outcome::SignIn);
         // Signed in: first try 503 (retry with backoff), then uploaded.
         up.signed_in.store(true, Ordering::SeqCst);
-        s.inner.lock().unwrap().queue.wake_signin(0);
+        s.inner.lock().unwrap().queue.wake_signin(None, 0);
         run_until_idle(&s, &up);
         let st = s.status();
         assert_eq!(st.queue[0].state, "retry");
@@ -2388,8 +2671,8 @@ mod tests {
     #[test]
     fn a_manual_upload_goes_to_the_game_whose_install_holds_the_file() {
         let mut f = BTreeMap::new();
-        f.insert("tm-sunrise".to_string(), PathBuf::from(r"C:\Games\TMSunrise"));
-        f.insert("tm-original".to_string(), PathBuf::from(r"C:\Games\TMO"));
+        f.insert("tm-sunrise".to_string(), vec![PathBuf::from(r"C:\Games\TMSunrise")]);
+        f.insert("tm-original".to_string(), vec![PathBuf::from(r"D:\TMO"), PathBuf::from(r"C:\Games\TMO")]);
         let p = PathBuf::from(r"C:\Games\TMSunrise\GameData\Tracks\Replays\My Replays\A(01'03''51).Replay.Gbx");
         assert_eq!(game_for_path(&f, &p).as_deref(), Some("tm-sunrise"));
         assert_eq!(game_for_path(&f, &PathBuf::from(r"c:\games\tmo\GameData\x.Replay.Gbx")).as_deref(), Some("tm-original"));
@@ -2805,7 +3088,7 @@ mod tests {
         set_enabled(s, game, true, true).unwrap();
         let mut i = s.inner.lock().unwrap();
         i.cfg.games.get_mut(game).unwrap().since = now_ms() - 60_000;
-        i.folders.insert(game.into(), d.path().to_path_buf());
+        i.folders.insert(game.into(), vec![d.path().to_path_buf()]);
         s.save(&i);
         (d, dirs)
     }
@@ -2819,7 +3102,7 @@ mod tests {
         std::mem::forget(old);
         let s = Service::with_dirs(cfg, data);
         for (g, p) in folders {
-            s.inner.lock().unwrap().folders.insert(g.to_string(), p.to_path_buf());
+            s.inner.lock().unwrap().folders.insert(g.to_string(), vec![p.to_path_buf()]);
         }
         s
     }
@@ -2829,6 +3112,72 @@ mod tests {
         std::fs::write(p, bytes).unwrap();
         let f = std::fs::File::options().write(true).open(p).unwrap();
         f.set_modified(std::time::SystemTime::now() - Duration::from_millis(ms_ago)).unwrap();
+    }
+
+    #[test]
+    fn an_unconfirmed_replay_of_an_old_game_is_left_to_the_folder() {
+        let (cfg, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let s = Service::with_dirs(cfg.path(), data.path());
+        let (_inst, _dirs) = legacy_setup(&s, "tm-original");
+        let j = ModJob { id: "a-1".into(), site: "tmo".into(), map_name: "RaceA3".into(), time_ms: 33_300, ..Default::default() };
+        let (_, _, ok, text) = take_mod_job(&s, 27311, j, Ok(run("UA", 33_300))).unwrap();
+        assert!(ok && text.contains("replay folder"));
+        assert!(s.status().history.is_empty() && s.status().queue.is_empty(), "no line that says it was not uploaded");
+    }
+
+    #[test]
+    fn a_smoothed_copy_from_tmvs_never_goes_up() {
+        assert!(is_tmvs_copy("A01-Race_me(00'24''56) (TMVS smooth).Replay.Gbx") && is_tmvs_copy("A (TMVS smooth 2).Replay.Gbx"));
+        assert!(!is_tmvs_copy("player_Smooth MiniLol #016.Replay.gbx"));
+        let (cfg, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let ex = fake_exchange(0);
+        let up = HttpUploader { port: ex.port, signed_in: AtomicBool::new(true) };
+        let s = Service::with_dirs(cfg.path(), data.path());
+        let (_inst, dirs) = legacy_setup(&s, "tm-original");
+        let name = "A (TMVS smooth).Replay.Gbx";
+        put_aged(&dirs[0].join(name), &run("UA", 11_000), 5_000);
+        s.scan_legacy(now_ms());
+        assert!(s.status().queue.is_empty());
+        for source in ["folder", "manual"] {
+            assert_eq!(s.enqueue_bytes("tm-original", name, run("UA", 11_000), source, None), Err(TMVS_COPY.into()));
+        }
+        // One that an older version left in the saved queue.
+        let j = make_job("tm-original", "original.tm-exchange.com", name, "A".into(), None, "folder", run("UB", 12_000), ModRef::None);
+        s.inner.lock().unwrap().queue.push(j, 0).unwrap();
+        run_until_idle(&s, &up);
+        assert_eq!(ex.uploads.load(Ordering::SeqCst), 0);
+        assert!(s.status().queue.is_empty());
+        assert_eq!(s.status().history[0].detail, TMVS_COPY);
+    }
+
+    #[test]
+    fn every_copy_of_the_game_is_watched() {
+        // Two TMO folders here, only the one Play starts was looked at: runs in the other never went up, silently.
+        let (cfg, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let s = Service::with_dirs(cfg.path(), data.path());
+        let (first, _) = legacy_setup(&s, "tm-original");
+        let second = tempfile::tempdir().unwrap();
+        let dirs = watch_dirs(second.path());
+        std::fs::create_dir_all(&dirs[0]).unwrap();
+        let both = copies_of([first.path(), second.path(), first.path()].iter().map(|p| p.to_path_buf()));
+        assert_eq!(both.len(), 2, "each folder once");
+        s.inner.lock().unwrap().folders.insert("tm-original".into(), both);
+        put_aged(&dirs[0].join("me_A.Replay.Gbx"), &run("UA", 11_000), 5_000);
+        assert_eq!(s.scan_legacy(now_ms()), 1);
+        assert_eq!(s.status().queue[0].game, "tm-original");
+        assert_eq!(s.status().games.iter().find(|g| g.game == "tm-original").unwrap().folder.as_deref(), Some(first.path().to_string_lossy().as_ref()));
+    }
+
+    #[test]
+    fn a_clock_that_was_ahead_does_not_hide_new_replays() {
+        let (cfg, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let s = Service::with_dirs(cfg.path(), data.path());
+        let (_inst, dirs) = legacy_setup(&s, "tm-original");
+        s.inner.lock().unwrap().cfg.games.get_mut("tm-original").unwrap().scanned = now_ms() + 2 * 3_600_000;
+        put_aged(&dirs[0].join("me_A.Replay.Gbx"), &run("UA", 11_000), 5_000);
+        assert_eq!(s.scan_legacy(now_ms()), 1);
+        assert_eq!(s.scan_legacy(now_ms()), 0, "once");
+        assert!(s.inner.lock().unwrap().cfg.games["tm-original"].scanned <= now_ms());
     }
 
     #[test]

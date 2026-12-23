@@ -29,6 +29,8 @@ import { gameSeconds, usePlaytime, useFormatTime } from '../ui/Playtime';
 import { CommandLine, GameModsSection, InstallationsCard } from '../ui/GameMods';
 import { ModUpdates } from '../ui/ModUpdates';
 import { GameMedia, GameNews, GameReleases, InProfile } from '../ui/GameOverview';
+import { OpenTmfCard, OpenTmfModes, OpenTmfMods } from '../ui/OpenTmf';
+import { backTo } from '../data/navHistory';
 import { ClassicCard, ConsoleCard, HighlandsSwitch, isSteamPath, SteamFixCard, SuggestionsCard, UnitedHint, WhereToGet } from '../ui/Classics';
 
 export function foreverMods(mods: ModView[]) {
@@ -110,8 +112,8 @@ function InstallInfoPanel({ g, profile }: { g: GameView; profile: Profile | null
       </dl>
       <div className="gp-icons foot">
         {g.install && <button className="btn ghost icon" title={t('common.openFolder')} aria-label={t('common.openFolder')} onClick={async () => (isNative ? backend.reveal!(g.install!.path).then((r) => { if (!r.ok) hub.toast(r); }) : hub.toast({ message: t('common.previewFolder'), command: g.install!.path }))}><FolderOpen size={16} /></button>}
-        {isNative && backend.openGameFolder && g.family !== 'console' && <button className="btn ghost icon" onClick={() => backend.openGameFolder!(g.id, 'replays').then((r) => { if (!r.ok) hub.toast(r); })} title={t('game.replaysTip')} aria-label={t('game.replaysFolder')}><Film size={16} /></button>}
-        {isNative && backend.openGameFolder && g.family !== 'console' && <button className="btn ghost icon" onClick={() => backend.openGameFolder!(g.id, 'maps').then((r) => { if (!r.ok) hub.toast(r); })} title={t('game.mapsFolderTip')} aria-label={t('game.mapsFolder')}><MapIcon size={16} /></button>}
+        {isNative && backend.openGameFolder && g.family !== 'console' && g.family !== 'opentmf' && <button className="btn ghost icon" onClick={() => backend.openGameFolder!(g.id, 'replays').then((r) => { if (!r.ok) hub.toast(r); })} title={t('game.replaysTip')} aria-label={t('game.replaysFolder')}><Film size={16} /></button>}
+        {isNative && backend.openGameFolder && g.family !== 'console' && g.family !== 'opentmf' && <button className="btn ghost icon" onClick={() => backend.openGameFolder!(g.id, 'maps').then((r) => { if (!r.ok) hub.toast(r); })} title={t('game.mapsFolderTip')} aria-label={t('game.mapsFolder')}><MapIcon size={16} /></button>}
         {TMX_SITE[g.id] && <button className="btn ghost icon" onClick={() => go('maps', g.id)} title={t('game.mapsTip', { host: TMX_SITE[g.id] })} aria-label={t('nav.maps')}><Globe size={16} /></button>}
         <button className="btn ghost icon" title="TrackMania Wiki" aria-label="TrackMania Wiki" onClick={() => backend.openExternal(TM_WIKI)}><BookOpen size={16} /></button>
       </div>
@@ -317,6 +319,8 @@ export function GamePage({ id }: { id: string }) {
   const t = useT();
   const g = hub.game(id) ?? hub.game('tmuf');
   const [tab, setTabState] = useState<GameTab>(() => lastTab.get(id) ?? 'overview');
+  // OpenTMF has its own launcher for mods, settings and updates: one page without tabs.
+  const own = g.family === 'opentmf';
   useEffect(() => { setTabState(lastTab.get(g.id) ?? 'overview'); }, [g.id]);
   const setTab = (x: GameTab) => { lastTab.set(g.id, x); setTabState(x); };
   const profile = hub.profileFor(g.id);
@@ -363,7 +367,7 @@ export function GamePage({ id }: { id: string }) {
         <EnvBackdrop game={g.id} />
         <GameArt game={g} variant="hero" className="hero-art" />
         <div className="hero-shade" />
-        <button className="back" onClick={() => history.length > 1 ? history.back() : go('library')}><ArrowLeft size={16} /> {t('nav.library')}</button>
+        <button className="back" onClick={() => backTo('#/library', () => go('library'))}><ArrowLeft size={16} /> {t('nav.library')}</button>
         <div className="hero-content">
           <div className="hero-kicker">{t('family.' + g.family)} · {g.year}{g.titleId && <> · {g.titleId}</>}</div>
           <GameLogo game={g} />
@@ -376,7 +380,7 @@ export function GamePage({ id }: { id: string }) {
         </div>
       </section>
 
-      {g.installed && (
+      {g.installed && !own && (
         <div className="gp-tabs" role="tablist" aria-label={g.name}>
           {(['overview', 'mods', 'perf', 'settings'] as const).filter((x) => x !== 'perf' || g.family !== 'console').map((x) => (
             <button key={x} role="tab" aria-selected={tab === x} className={'gp-tab' + (tab === x ? ' on' : '')} onClick={() => setTab(x)}>
@@ -426,6 +430,9 @@ export function GamePage({ id }: { id: string }) {
           <div className="col">
             {g.family === 'console' && <ConsoleCard g={g} />}
             {g.family === 'classic' && <ClassicCard g={g} />}
+            {own && <OpenTmfCard g={g} />}
+            {own && <OpenTmfMods />}
+            {own && g.installed && <OpenTmfModes />}
             {/* Only when there is something to fix: the block (and its heading) is hidden while its body is empty. */}
             {g.installed && (
               <div className="gp-needs">
@@ -453,7 +460,7 @@ export function GamePage({ id }: { id: string }) {
             )}
           </div>
           <div className="col side">
-            {g.installed && g.family !== 'console' && <InstallationsCard g={g} />}
+            {g.installed && g.family !== 'console' && !own && <InstallationsCard g={g} />}
             {g.installed && <GameNews g={g} />}
             {g.installed && <InstallInfoPanel g={g} profile={profile} />}
             {g.id === 'tmuf' && <UnitedHint />}
@@ -475,7 +482,7 @@ export function GamePage({ id }: { id: string }) {
                 </div>
               </section>
             )}
-            {!g.installed && g.family !== 'classic' && g.family !== 'console' && !(g.family === 'maniaplanet' && g.install) && (
+            {!g.installed && !own && g.family !== 'classic' && g.family !== 'console' && !(g.family === 'maniaplanet' && g.install) && (
               <section className="panel">
                 <SectionHead title={t('common.notInstalled')} />
                 <p className="dim">{g.note ? t(g.note) : g.titleId ? t('game.getPack') : t('game.getGame')}</p>

@@ -66,11 +66,7 @@ pub fn extract_zip(zip: &Path, root: &str, dest: &Path) -> Result<usize, String>
         }
         let mut w = std::fs::File::create(&out).map_err(|e| format!("{}: {e}", out.display()))?;
         std::io::copy(&mut e, &mut w).map_err(|e| e.to_string())?;
-        #[cfg(unix)]
-        if let Some(mode) = e.unix_mode() {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&out, std::fs::Permissions::from_mode(mode & 0o755));
-        }
+        let _ = crate::fsx::apply_zip_mode(&out, e.unix_mode());
         n += 1;
     }
     Ok(n)
@@ -269,6 +265,27 @@ mod tests {
         assert!(dest.join("dedicated.cfg").is_file() && dest.join("GameData/x.txt").is_file());
         assert!(!dest.join("skip.txt").exists() && !dest.join("other").exists());
         assert!(!install_package(&z, &p, &dest).unwrap(), "same package: not unpacked again");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn extract_keeps_the_executable_bit() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let z = t.path().join("x.zip");
+        {
+            let mut w = zip::ZipWriter::new(std::fs::File::create(&z).unwrap());
+            w.start_file("bin/php", zip::write::SimpleFileOptions::default().unix_permissions(0o755)).unwrap();
+            w.write_all(b"#!/bin/sh").unwrap();
+            w.start_file("php.ini", zip::write::SimpleFileOptions::default().unix_permissions(0o644)).unwrap();
+            w.write_all(b"x").unwrap();
+            w.finish().unwrap();
+        }
+        let dest = t.path().join("out");
+        assert_eq!(extract_zip(&z, "", &dest).unwrap(), 2);
+        let x = |p: &str| std::fs::metadata(dest.join(p)).unwrap().permissions().mode() & 0o111;
+        assert_ne!(x("bin/php"), 0, "program must stay executable");
+        assert_eq!(x("php.ini"), 0, "plain file must not become executable");
     }
 
     #[test]

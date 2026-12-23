@@ -356,6 +356,7 @@ mod tests {
     const OLDER: &str = include_str!("../tests/fixtures/hub/older.json");
     const TAMPERED: &str = include_str!("../tests/fixtures/hub/tampered.json");
     const WRONG: &str = include_str!("../tests/fixtures/hub/wrong-key.json");
+    const WITH_OPENTMF: &str = include_str!("../tests/fixtures/hub/with-opentmf.json");
     const HUB_KEY: &str = "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=";
     const NOW: i64 = 1_794_000_000; // 2026-11-06
 
@@ -377,6 +378,21 @@ mod tests {
         let v = verify(VALID.as_bytes(), &pin()).unwrap();
         assert_eq!(v.seq, 7);
         assert_eq!(v.key_id, "21fe31dfa154a261");
+    }
+
+    /// The `opentmf` block (OpenTMF's plugin index, added later) is an unknown key here: the index verifies and is used
+    /// exactly as without it.
+    #[test]
+    fn opentmf_block_is_ignored() {
+        let v = verify(WITH_OPENTMF.as_bytes(), &pin()).unwrap();
+        let plain = verify(VALID.as_bytes(), &pin()).unwrap();
+        assert_eq!(v.seq, 7);
+        assert_eq!(v.payload["projects"], plain.payload["projects"]);
+        assert_eq!(v.payload["revoked"], plain.payload["revoked"]);
+        assert_eq!(v.payload["opentmf"]["game"], "OpenTMF");
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(accept(dir.path(), WITH_OPENTMF.as_bytes(), &pin(), NOW).unwrap().seq, 7);
+        assert_eq!(cached(dir.path(), &pin(), NOW).unwrap().unwrap().seq, 7);
     }
 
     #[test]

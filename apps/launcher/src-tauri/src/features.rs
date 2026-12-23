@@ -554,7 +554,7 @@ pub fn game_folder(game: &str, kind: &str, docs: &Path, install: Option<&Path>) 
         Family::ManiaPlanet => docs.join("ManiaPlanet").join(if replays { "Replays" } else { "Maps" }),
         Family::Tm2020 => crate::maps::tm2020_user_dir(docs).join(if replays { "Replays" } else { "Maps" }),
         Family::Eswc | Family::Legacy | Family::Classic => install?.join("GameData").join("Tracks").join(if replays { "Replays" } else { "Challenges" }),
-        Family::Turbo | Family::Console => return None,
+        Family::Turbo | Family::Console | Family::OpenTmf => return None,
     })
 }
 

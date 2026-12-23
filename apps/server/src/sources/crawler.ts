@@ -12,6 +12,7 @@ import { refreshRepoShowcase } from '../services/showcase.ts';
 import { syncFromRepo } from '../services/repo-sync.ts';
 import { needsInstall } from '../services/projects.ts';
 import { autoSetup } from '../services/autosetup.ts';
+import { withoutOpentmfAssets } from './opentmf.ts';
 
 export interface TmlIndexVersion { download_link?: string; hash_sha256?: string; executable?: string; dependencies?: { id: string; version?: string | null }[]; changelog?: string; priority?: number }
 export interface TmlIndex { products?: Record<string, { name?: string; author?: string; description?: string; homepage?: string; versions?: Record<string, TmlIndexVersion> }> }
@@ -159,7 +160,9 @@ export async function checkSource(ctx: Ctx, sourceId: string, opts: { force?: bo
         const sync = await syncFromRepo(ctx, p, s.target, { force: !!opts.force }).catch(() => null);
         if (sync?.changed.length) p = await ctx.db.selectFrom('projects').selectAll().where('id', '=', p.id).executeTakeFirstOrThrow();
       } else await refreshRepoShowcase(ctx, p, s.target).catch(() => 'skipped');
-      const r = await getReleases(ctx, s.target, opts.force ? null : s.etag);
+      const got = await getReleases(ctx, s.target, opts.force ? null : s.etag);
+      // OpenTMF packages in the same release are the `opentmf` block's (sources/opentmf.ts), never a Horizon version.
+      const r = { ...got, releases: withoutOpentmfAssets(ctx.cfg, s.target, got.releases) };
       if (r.status === 404) throw new Error('repository not found (deleted, renamed or private)');
       res.unchanged = r.status === 304;
       if (!res.unchanged) await setKv(ctx, `srcrel.${s.id}`, String(r.releases.length));

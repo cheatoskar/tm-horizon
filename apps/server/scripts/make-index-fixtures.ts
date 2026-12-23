@@ -32,6 +32,26 @@ export function fixturePayload(seq = 7): HubIndexPayload {
   };
 }
 
+/** A minimal `opentmf` block (OpenTMF's index format, see packages/shared/src/hub.ts HubOpentmfIndex). */
+export function fixtureOpentmf(): NonNullable<HubIndexPayload['opentmf']> {
+  return {
+    api: 1, game: 'OpenTMF',
+    products: {
+      'wr-hunter': {
+        name: 'WR Hunter', author: 'Fixture Author', type: 'modification', kind: 'native', description: 'Fixture plugin.',
+        homepage: 'https://github.com/example/plugins', source: 'example/plugins',
+        versions: {
+          '0.2.3+windows-x64': {
+            platform: 'windows-x64', abi: 1, min_host: '0.4.0', executable: 'plugin.json', dependencies: [],
+            download_link: 'https://github.com/example/plugins/releases/download/v0.5.0/wr-hunter-0.2.3-windows-x64.zip',
+            hash_sha256: 'c'.repeat(64), size: 4321, changelog: 'Fixture.', tag: 'v0.5.0', published: '2026-11-10T11:00:00.000Z',
+          },
+        },
+      },
+    },
+  };
+}
+
 if (import.meta.url === `file:///${process.argv[1]?.replace(/\\/g, '/').replace(/^\//, '')}` || process.argv[1]?.endsWith('make-index-fixtures.ts')) {
   const here = dirname(fileURLToPath(import.meta.url));
   const out = join(here, '../../launcher/src-tauri/tests/fixtures/hub');
@@ -47,6 +67,8 @@ if (import.meta.url === `file:///${process.argv[1]?.replace(/\\/g, '/').replace(
   p.projects[0].versions[0].files[0].url = 'https://evil.example.invalid/x.zip';
   write('tampered.json', { ...valid, payload: Buffer.from(JSON.stringify(p)).toString('base64') });
   write('wrong-key.json', signIndex(fixturePayload(), other));
+  // The same index with an `opentmf` block (added later): launchers that do not know the key must accept it as before.
+  write('with-opentmf.json', signIndex({ ...fixturePayload(), opentmf: fixtureOpentmf() }, hub));
   write('keys.json', { hubPublicKey: hub.publicKey, hubKeyId: hub.keyId, authorPublicKey: other.publicKey, authorKeyId: other.keyId, note: 'RFC 8032 7.1 TEST 1 / TEST 2 keys, test only' });
   console.log(`fixtures written to ${out}`);
 }
