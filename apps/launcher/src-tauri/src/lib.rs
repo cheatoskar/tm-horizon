@@ -51,6 +51,7 @@ pub mod openplanet;
 pub mod defender;
 pub mod dxvk;
 pub mod elevate;
+pub mod memory4g;
 pub mod optimize;
 pub mod perfbench;
 pub mod replayarchive;
@@ -558,6 +559,8 @@ pub fn run() {
             dxvk::dxvk_plan,
             dxvk::dxvk_on,
             dxvk::dxvk_off,
+            memory4g::memory4g_state,
+            memory4g::memory4g_set,
             syscfg::gpusync_state,
             syscfg::gpusync_apply,
             syscfg::gpusync_open_launcher,

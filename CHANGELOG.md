@@ -1,6 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.5.10 "Launcher Preview" (2026-12-25)
+
+Release text: `docs/release/notes-0.5.10.md`.
+
+- The Horizon Client updates by itself in ESWC, Sunrise and Original too (Settings, "Auto-update mods", on by default). Until now
+  that was only so for TMNF and TMUF; the older games just showed "Update available". Not while the game runs, and not when another mod's
+  loader would have to move.
+- Nations ESWC, Sunrise and Original: **4 GB of memory** (game page, Performance). Sets the large address flag of the game's exe, so
+  Windows gives the 32-bit game 4 GB of address space instead of 2. Against black textures and crashes when the game runs out (a report from
+  Original, most likely that). Off by default; off again gives back the identical file. Needs Horizon Client 0.4.6 when the client is
+  installed. Tried in Original, not yet in ESWC and Sunrise. Not proven that it cures the black textures.
+- Editor Tools, the Horizon Client's new plugin for the track editor, belongs to the client's own modules: it comes with the client's update and is off
+  until switched on.
+- Website: the download page names the AppImage as it is called on the release page, without the .deb and .rpm that do not exist.
 
 ## 0.5.9 "Launcher Preview" (2026-12-24)
 

@@ -5,7 +5,7 @@ import { useSyncExternalStore } from 'react';
 
 export type ModuleIconSet = 'saturn' | 'distinct';
 const KEY = 'tmhub.moduleIcons';
-const KNOWN = new Set(['clock', 'controller-hotplug', 'eswc-autosave', 'horizon-client', 'input-display', 'map-info', 'node-explorer', 'performance', 'race-reader', 'scripts', 'tmx-browser', 'tmx-upload', 'wr-hunter']);
+const KNOWN = new Set(['clock', 'controller-hotplug', 'editor-tools', 'eswc-autosave', 'horizon-client', 'input-display', 'map-info', 'node-explorer', 'performance', 'race-reader', 'scripts', 'tmx-browser', 'tmx-upload', 'wr-hunter']);
 const listeners = new Set<() => void>();
 
 function read(): ModuleIconSet {

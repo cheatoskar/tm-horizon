@@ -17,6 +17,7 @@ export const HORIZON_MODULES: readonly string[] = [
   'controller-hotplug',
   'race-reader',
   'tmx-upload',
+  'editor-tools', // since 0.4.6
 ];
 
 /** True for the modules built into the Horizon Client, false for mods. */
