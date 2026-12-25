@@ -2,15 +2,17 @@
 
 One picture for the question "which part is what, and what runs with what".
 
-![Four columns, one per group of games. Above them the launcher, above that the websites. Each column shows what loads the mods and which mods run there.](images/ecosystem.png)
+![Four columns, one per group of games. Inside each game stands what loads the mods, inside that the mods. Below: the launcher, 100% TMX, the Map MCP and TrackMania Exchange.](images/ecosystem.png)
 
 In short:
 
-- **TM Horizon** is the launcher on your desktop. **Horizon Client** is the menu inside the game. The launcher installs the client, but neither needs the other.
-- What loads the mods depends on the game: the **Legacy Loader** (part of Horizon Client) in Original, Sunrise and Nations ESWC, **TMLoader** in Nations and United Forever.
-- **OpenTMF** is not a mod. It is a client of its own that plays Nations and United Forever tracks with the files of your installed game. The plugins are built for it from the same source code; DLL mods for the original game do not run in it.
-- **TM Vibrant Shaders** is the one part that exists on every side: as a mod, as plugins for Horizon Client and as a shader pack for OpenTMF.
-- **100tmx.com** is the website of the 100% TMX project. Its servers and the bingo in the game belong to it.
+- **TM Horizon Launcher** is the program on your desktop. It starts the games and installs most of the mods. **Horizon Client** is the menu inside the game. Neither needs the other.
+- What loads the mods depends on the game: the **Legacy Loader** in Original, Sunrise and Nations ESWC, **TMLoader** (by Tomashu) in Nations and United Forever.
+- The **Legacy Loader** has no repo of its own. It is one small file, `dinput8.dll`, in the [horizon-client](https://github.com/cheatoskar/horizon-client) repo and in its downloads.
+- **OpenTMF** is not a mod. It is a client of its own that plays Nations and United Forever tracks with the files of your installed game. Horizon Client is built in there: the same menu, and plugins from the same source code. DLL mods for the original game do not run in it.
+- **TM Vibrant Shaders** exists on every side: as a mod, as plugins for Horizon Client and as a shader pack for OpenTMF.
+- **100% TMX** is the website [100tmx.com](https://100tmx.com) and the public servers with random maps. The bingo boards in the game come from there.
+- Planned, not built yet: Horizon Client for TrackMania 2, and the **Map MCP**, with which an AI can build tracks and look at them in OpenTMF. The track files are meant for Nations and United Forever too.
 
 ## Plugins, and where they run
 
@@ -45,13 +47,14 @@ All of Horizon Client is experimental in Nations and United Forever. TrackMania 
 
 | Project | Repo |
 |---|---|
-| TM Horizon, the launcher | [tm-horizon](https://github.com/cheatoskar/tm-horizon) |
+| TM Horizon Launcher | [tm-horizon](https://github.com/cheatoskar/tm-horizon) |
 | Horizon Client with its plugins and the Legacy Loader | [horizon-client](https://github.com/cheatoskar/horizon-client) |
 | Legacy Randomizer | [legacy-randomizer](https://github.com/cheatoskar/legacy-randomizer) |
 | Legacy Essentials | [legacy-essentials](https://github.com/cheatoskar/legacy-essentials) |
 | TM Vibrant Shaders, and its presets | [TM-Vibrant-Shaders](https://github.com/cheatoskar/TM-Vibrant-Shaders), [tmvs-presets](https://github.com/cheatoskar/tmvs-presets) |
 | OpenTMF | [OpenTMF](https://github.com/cheatoskar/OpenTMF) |
 | 100% TMX servers, and the older bingo mod | [100-TMX-Server](https://github.com/cheatoskar/100-TMX-Server), [100-TMX-Bingo-Plugin](https://github.com/cheatoskar/100-TMX-Bingo-Plugin) |
+| Map MCP (today an older experiment) | [trackmania-map-mcp](https://github.com/cheatoskar/trackmania-map-mcp) |
 | Notes on how the games work, for mod developers | [trackmania-internals](https://github.com/cheatoskar/trackmania-internals) |
 
 The picture is made from [design/ecosystem.html](design/ecosystem.html).
