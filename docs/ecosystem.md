@@ -12,7 +12,7 @@ In short:
 - **OpenTMF** is not a mod. It is a client of its own that plays Nations and United Forever tracks with the files of your installed game. Horizon Client is built in there: the same menu, and plugins from the same source code. DLL mods for the original game do not run in it.
 - **TM Vibrant Shaders** exists on every side: as a mod, as plugins for Horizon Client and as a shader pack for OpenTMF.
 - **100% TMX** is the website [100tmx.com](https://100tmx.com) and the public servers with random maps. The bingo boards in the game come from there.
-- **[trackmania-internals](https://github.com/cheatoskar/trackmania-internals)** is for people who make mods themselves: addresses, structures, file formats and physics of the old games.
+- **[trackmania-internals](https://github.com/cheatoskar/trackmania-internals)** is an ongoing collection of how the games work inside, for people who make mods: addresses, structures, file formats and physics.
 - Planned, not built yet: Horizon Client for TrackMania 2, and the **Map MCP**, with which an AI can build tracks and look at them in OpenTMF. The track files are meant for Nations and United Forever too.
 
 ## Plugins, and where they run
