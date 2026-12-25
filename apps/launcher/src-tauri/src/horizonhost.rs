@@ -1341,7 +1341,7 @@ const PLUGIN_PREFIX_TML: &str = "plugins/";
 /// The modules built into the Horizon Client; a client install or update puts all of them next to the
 /// core. Same list as HORIZON_MODULES in packages/shared/src/horizon.ts. Every other plugin id is a
 /// mod and stays opt-in.
-pub const HORIZON_MODULES: [&str; 11] = [
+pub const HORIZON_MODULES: [&str; 12] = [
     "eswc-autosave",
     "game-settings",
     "input-display",
@@ -1353,6 +1353,7 @@ pub const HORIZON_MODULES: [&str; 11] = [
     "controller-hotplug",
     "race-reader",
     "tmx-upload",
+    "editor-tools",
 ];
 
 /// The module plugins of a package (with a plugin.json) that go in with the core, in id order.
@@ -1748,7 +1749,7 @@ pub fn exe_info(dir: &Path, game: &str) -> Option<ExeInfo> {
             s
         }
     };
-    let known = KNOWN_EXES.iter().find(|(g, h, _)| *g == game && *h == sha).map(|(_, _, l)| l.to_string());
+    let known = KNOWN_EXES.iter().find(|(g, h, _)| *g == game && *h == crate::memory4g::untouched(&sha)).map(|(_, _, l)| l.to_string());
     Some(ExeInfo { name: exe.file_name()?.to_string_lossy().into(), sha256: sha, known })
 }
 
@@ -1846,6 +1847,11 @@ pub struct Status {
     pub plugins: Vec<PluginState>,
     pub backups: Vec<Backup>,
     pub has_log: bool,
+}
+
+/// Version of the Horizon Client in an ESWC, Sunrise or Original folder.
+pub fn installed_client(dir: &Path) -> Option<String> {
+    read_record(&dir.join(HOST_DIR)).map(|r| r.version)
 }
 
 pub fn status(dir: &Path, data: &Path, pkg: Result<Package, String>, src: SourceInfo) -> Result<Status, String> {

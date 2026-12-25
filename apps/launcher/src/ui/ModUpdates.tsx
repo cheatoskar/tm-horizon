@@ -5,7 +5,7 @@ import { ArrowUpCircle, Loader2, RefreshCw, Undo2 } from 'lucide-react';
 import { backend, isNative, type HostUpdate, type InstallRecord, type UpdateInfo } from '../data/backend';
 import { CATALOG } from '../data/hub';
 import { buildMods } from '../data/model';
-import { tmlModsDue } from '../data/autoUpdates';
+import { clientFoldersDue, quietPlan, tmlModsDue } from '../data/autoUpdates';
 import { getHubSource, hubPayload } from '../data/hubIndex';
 import { go, useHubState } from '../state';
 import { useT } from '../i18n';
@@ -24,7 +24,7 @@ const freshIndex = (ms: number) => new Promise<void>((done) => {
 });
 
 /** Checks once at start-up and runs the updates whose auto-update switch is on (not while a game runs):
- * catalog mods by their own switch; TMLoader mods used in a profile and the Horizon Client in TMLoader by
+ * catalog mods by their own switch; the Horizon Client (every game) and TMLoader mods used in a profile by
  * Settings > "Auto-update mods" (on by default). */
 let autoRan = false;
 export function useAutoUpdates() {
@@ -42,6 +42,16 @@ export function useAutoUpdates() {
         }
       } catch { /* offline: try next start */ }
       if (backend.info?.()?.settings.modsAutoUpdate === false) return;
+      // ESWC, Sunrise and Original: the same steps as the Update button, with a backup.
+      try {
+        const hz = backend.horizon;
+        for (const h of clientFoldersDue((await hz?.updates?.()) ?? [])) {
+          if (await backend.isRunning?.(h.game)) continue;
+          if (!quietPlan(await hz!.prepare(h.game, h.dir))) continue;
+          const r = await hz!.apply(h.game, h.dir);
+          if (r.ok) hub.toast(r);
+        }
+      } catch { /* offline, busy or a protected folder: the game page still offers the update */ }
       // TMLoader writes are refused while TMLoader or the game runs: then the next start tries again.
       const running = async () => (await backend.isRunning?.('tmnf')) || (await backend.isRunning?.('tmuf'));
       try {

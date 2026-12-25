@@ -9,8 +9,8 @@ break, please report them in the GitHub issues.
 code-signed: SmartScreen shows "Windows protected your PC", click "More info", then "Run anyway". Check the download
 against `SHA256SUMS` if you like. If you already have 0.5.0 or newer, the app updates itself (Settings > Updates).
 
-**Linux (experimental):** the 0.5.9 build comes later. Until then use
-[0.5.8](https://github.com/cheatoskar/tm-horizon/releases/tag/v0.5.8).
+**Linux (experimental):** download `TM-Horizon_0.5.9_linux-x86_64-experimental.AppImage`, check it against
+`SHA256SUMS-linux`, make it executable and start it. Needs glibc 2.35 or newer.
 
 ## New in 0.5.9
 

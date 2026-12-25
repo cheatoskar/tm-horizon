@@ -333,6 +333,45 @@ function SmoothingHint({ game, profile }: { game: string; profile?: string }) {
   return <p className="small perf-hint"><Sparkles size={14} /> <span>{t('v052.smoothing')}</span></p>;
 }
 
+// ------------------------------------------------------------------ 4 GB of memory (ESWC, Sunrise, Original)
+
+const MEM_GAMES = ['tmn-eswc', 'tm-sunrise', 'tm-original'];
+
+function Memory4G({ game }: { game: string }) {
+  const t = useT();
+  const [st, setSt] = useState<{ supported: boolean; reason: string | null; on: boolean; admin: boolean } | null>(null);
+  const [msg, setMsg] = useState('');
+  const [bad, setBad] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => { setSt(await invoke('memory4g_state', { gameId: game })); }, [game]);
+  useEffect(() => { load().catch(() => undefined); }, [load]);
+  // Errors from Rust are short codes ("running", "write:<detail>"), the texts are here.
+  const text = (e: unknown) => {
+    const s = String(e);
+    const key = 'perf.mem.err.' + s.split(':')[0];
+    const txt = t(key);
+    return txt === key ? s : txt;
+  };
+  const toggle = async () => {
+    setBusy(true);
+    setMsg('');
+    try { await invoke('memory4g_set', { gameId: game, on: !st?.on }); setBad(false); setMsg(t('perf.done')); await load(); } catch (e) { setBad(true); setMsg(text(e)); }
+    setBusy(false);
+  };
+  if (!st) return null;
+  return (
+    <Block title={t('perf.mem')} tip={t('perf.mem.tip')} badge={<Experimental tip={t('perf.mem.untested')} />}>
+      {!st.supported ? <p className="dim small">{text(st.reason ?? 'unsupported')}</p> : (
+        <Opt label={t('perf.mem.title')} tip={t('perf.mem.tip') + (st.admin ? ' ' + t('perf.mem.admin') : '')}>
+          <Busy on={busy} />
+          <Toggle on={st.on} busy={busy} label={t('perf.mem.title')} title={t('perf.mem.tip')} onChange={toggle} />
+        </Opt>
+      )}
+      <Msg text={msg} bad={bad} />
+    </Block>
+  );
+}
+
 // ------------------------------------------------------------------ DXVK
 
 interface DxState { supported: boolean; reason: string | null; dir: string | null; status: 'on' | 'off' | 'foreign'; version: string; admin: boolean }
@@ -600,7 +639,7 @@ function StartWatch({ game }: { game: string }) {
 // ------------------------------------------------------------------ Panel
 
 const GAMES = ['tmnf', 'tmuf', 'tmn-eswc', 'tm-sunrise'];
-/** Games with only the Cpu/Gpu synchro (no exe settings, benchmark or archive yet). */
+/** Games with only the Cpu/Gpu synchro and the memory switch (no exe settings, benchmark or archive yet). */
 const SYNC_ONLY = ['tm-original'];
 
 type Sec = 'win' | 'sync' | 'gfx' | 'dxvk' | 'bench' | 'rep' | 'start';
@@ -618,6 +657,7 @@ export function PerfPanel({ game, profile }: { game: string; profile?: string })
     return (
       <section className="panel perf-solo">
         <GpuSync game={game} />
+        <Memory4G game={game} />
         <SmoothingHint game={game} profile={profile} />
       </section>
     );
@@ -627,7 +667,7 @@ export function PerfPanel({ game, profile }: { game: string; profile?: string })
     ['dxvk', t('gp.perf.dxvk'), <Zap size={16} />], ['bench', t('gp.perf.bench'), <Gauge size={16} />], ['rep', t('gp.perf.rep'), <Archive size={16} />], ['start', t('gp.perf.start'), <Rocket size={16} />],
   ];
   const body: Record<Sec, ReactNode> = {
-    win: <Optimize game={game} />,
+    win: <><Optimize game={game} />{MEM_GAMES.includes(game) && <Memory4G game={game} />}</>,
     sync: <><GpuSync game={game} /><SmoothingHint game={game} profile={profile} /></>,
     gfx: <GameConfig game={game} />,
     dxvk: <Dxvk game={game} />,

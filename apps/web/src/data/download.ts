@@ -1,5 +1,5 @@
 // Files of a TM Horizon release (built by the release workflow, see .github/workflows) and where to get them.
-// Names follow Tauri's bundle names with the space as '-' (renamed by the release workflow); the version comes from apps/launcher/src-tauri/tauri.conf.json.
+// Names as they are on the release page (renamed by hand from Tauri's bundle names); the version comes from apps/launcher/src-tauri/tauri.conf.json.
 // While REPO.public is false the download buttons are disabled ("Available after the first release").
 import fs from 'node:fs';
 import { REPO, repoUrl } from '@tm-hub/shared';
@@ -11,13 +11,11 @@ export const downloadsOpen = REPO.public;
 export const releasePage = repoUrl('/releases/latest');
 const asset = (name: string) => repoUrl(`/releases/latest/download/${name}`);
 
-export type DownloadKind = 'windows' | 'appimage' | 'deb' | 'rpm';
+export type DownloadKind = 'windows' | 'appimage';
 export interface DownloadFile { id: DownloadKind; file: string; url: string; os: 'windows' | 'linux'; icon: string }
 export const downloads: DownloadFile[] = [
   { id: 'windows', file: `TM-Horizon_${version}_x64-setup.exe`, os: 'windows', icon: 'monitor' },
-  { id: 'appimage', file: `TM-Horizon_${version}_amd64.AppImage`, os: 'linux', icon: 'package' },
-  { id: 'deb', file: `TM-Horizon_${version}_amd64.deb`, os: 'linux', icon: 'package' },
-  { id: 'rpm', file: `TM-Horizon-${version}-1.x86_64.rpm`, os: 'linux', icon: 'package' },
+  { id: 'appimage', file: `TM-Horizon_${version}_linux-x86_64-experimental.AppImage`, os: 'linux', icon: 'package' },
 ].map((d) => ({ ...(d as Omit<DownloadFile, 'url'>), url: asset(d.file) }));
 export const checksums = { file: 'SHA256SUMS', url: asset('SHA256SUMS') };
 
