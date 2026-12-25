@@ -2,7 +2,7 @@
 
 One picture for the question "which part is what, and what runs with what".
 
-![Four columns, one per group of games. Inside each game stands what loads the mods, inside that the mods. Below: the launcher, 100% TMX, the Map MCP and TrackMania Exchange.](images/ecosystem.png)
+![Three groups of games, inside each what loads the mods, inside that the mods. Below them OpenTMF with its features and game modes, then the launcher, 100% TMX, the Map MCP and TrackMania Exchange.](images/ecosystem.png)
 
 In short:
 
@@ -30,6 +30,21 @@ In short:
 | <img src="images/ecosystem/bingo.png" width="26" alt=""> | Bingo: a card of TMX maps, alone or on 100tmx.com | next version | next version | – |
 
 All of Horizon Client is experimental in Nations and United Forever. TrackMania 2, Turbo and Trackmania (2020) have no Horizon Client.
+
+## OpenTMF: what is in it
+
+A new, highly moddable open-source client in Rust for Nations and United Forever, with the original physics bit for bit and, in my benchmark on C15-Speed, 8 to 10 times the frame rate. Runs on Windows and Android, experimental on Linux and macOS.
+
+| Game mode (preview) | |
+|---|---|
+| Kart Items | Item boxes on any track, single races or a cup. Eight items: green, triple, red and blue hubcap, banana peel, star, turbo and bomb. Five extra, off at first: shield, brake trap, recoil, winch and fence. |
+| Portals | Shoot two linked portals onto road, walls or ceilings and drive through at full speed. |
+| Collisions | Cars touch, push and spin each other, in split-screen and on servers. |
+| Co-op | Tracks for two with fire and water fields, pressure plates and gates. |
+| 3D Tracks | Drive on your own 3D models. |
+| First Person | The view from the driver's seat, also together with the other modes. |
+
+Times driven with a game mode never count as normal records. More, with pictures: [OpenTMF](https://github.com/cheatoskar/OpenTMF#mods--plugins).
 
 ## What runs together
 

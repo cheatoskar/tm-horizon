@@ -21,8 +21,6 @@ Version 0.5.10 is the **Launcher Preview** for Windows, with an experimental Lin
 
 ## TM Horizon family
 
-[![How my TrackMania projects fit together: websites, launcher, and the mods in each group of games](docs/images/ecosystem.png)](docs/ecosystem.md)
-
 What runs where and what runs together: [docs/ecosystem.md](docs/ecosystem.md).
 
 Six projects, built to work together. TM Horizon installs and updates the others where it can; each one also works without it.
@@ -257,3 +255,9 @@ The developer pages live in this repository (they are also the source of the web
 ## Licence
 
 AGPL-3.0 ([LICENSE](LICENSE)).
+
+---
+
+## How it all fits together
+
+[![How my TrackMania projects fit together: websites, launcher, and the mods in each group of games](docs/images/ecosystem.png)](docs/ecosystem.md)
