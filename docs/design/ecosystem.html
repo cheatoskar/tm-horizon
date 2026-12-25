@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<!-- Source of docs/images/ecosystem.png. Render at 1600 px width, 2x. Logos: docs/design/../images/ecosystem/ -->
+<html lang="en"><head><meta charset="utf-8"><title>How the TM Horizon projects fit together</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{width:1600px;background:#0d1220;color:#e9edf6;font:16px/1.4 "Segoe UI",system-ui,sans-serif;padding:36px 40px 32px}
+h1{font-size:34px;font-weight:650;letter-spacing:-.3px}
+.legend{display:flex;gap:26px;margin:10px 0 24px;color:#a9b4cc;font-size:15px;align-items:center}
+.legend i{display:inline-block;width:20px;height:14px;border-radius:4px;margin-right:8px;vertical-align:-2px}
+.mine{background:#16203a;border:1.5px solid #3fae9a}
+.other{background:#151a29;border:1.5px dashed #64708c}
+.next{background:#f2b84b;color:#231a05;font-size:12.5px;font-weight:650;border-radius:5px;padding:1px 7px;white-space:nowrap}
+.row{display:grid;gap:18px}
+.card{border-radius:12px;padding:14px 16px;display:flex;gap:13px;align-items:flex-start}
+.card img.l{width:46px;height:46px;border-radius:9px;flex:none}
+.card b{font-size:18px;font-weight:650;display:block;line-height:1.25}
+.card p{color:#b9c3d8;font-size:15px;margin-top:3px}
+.down{display:grid;height:44px;color:#8fd9cb;font-size:14.5px}
+.down span{display:flex;align-items:center;justify-content:center;gap:10px}
+.down svg{width:14px;height:32px;flex:none}
+.launcher{align-items:center;padding:18px 22px}
+.launcher img.l{width:62px;height:62px}
+.launcher b{font-size:24px}
+.cols{grid-template-columns:repeat(4,1fr);align-items:stretch}
+.col{background:#111829;border-radius:14px;padding:16px 14px 14px;display:flex;flex-direction:column;gap:11px}
+.col h2{font-size:20px;font-weight:650;line-height:1.2}
+.col .sub{color:#a9b4cc;font-size:14.5px;margin-top:3px;min-height:41px}
+.loader{background:#24345c;border-radius:9px;padding:9px 13px;font-size:15px;color:#cdd8f0}
+.loader b{color:#fff;font-weight:650}
+.col .card{padding:11px 12px;gap:11px}
+.col .card img.l{width:38px;height:38px;border-radius:8px}
+.col .card b{font-size:16.5px}
+.col .card p{font-size:14.5px;line-height:1.36}
+.icons{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.icons img{width:27px;height:27px}
+.vr{width:38px;height:38px;flex:none}
+.note{margin-top:auto;color:#a9b4cc;font-size:14.5px;border-top:1px solid #2a3450;padding-top:10px}
+</style></head><body>
+<h1>How my TrackMania projects fit together</h1>
+<div class="legend"><span><i class="mine"></i>my projects</span><span><i class="other"></i>by other people</span><span><span class="next">next version</span>&nbsp; built, not released yet</span></div>
+
+<div class="row" style="grid-template-columns:1fr 1fr 1fr">
+ <div class="card other"><img class="l" src="../images/ecosystem/tmx.png"><div><b>TrackMania Exchange (TMX)</b><p>The maps and records. TMX Browser, Randomizer, WR Hunter and Bingo read them in the game.</p></div></div>
+ <div class="card mine"><img class="l" src="../images/ecosystem/100tmx.png"><div><b>100tmx.com and the 100% TMX servers</b><p>Website with progress and bingo boards. Public random-map servers, a fork of Randomizer Anywhere by BigBang1112.</p></div></div>
+ <div class="card mine"><img class="l" src="../images/ecosystem/client.png"><div><b>TM Horizon Hub</b><p>The mod list on the web. The launcher and OpenTMF's Mods page read it.</p></div></div>
+</div>
+<div class="down"><span><svg viewBox="0 0 14 32" fill="none" stroke="#3fae9a" stroke-width="2.4"><path d="M7 1v28M2 23l5 7 5-7"/></svg>mod list, updates and maps come from the web</span></div>
+<div class="card mine launcher"><img class="l" src="../images/ecosystem/client.png"><div><b>TM Horizon, the launcher</b><p>Finds your games, installs and updates most of the mods below, starts everything. Optional: each project also works without it.</p></div></div>
+<div class="down" style="grid-template-columns:repeat(4,1fr);gap:18px"><span><svg viewBox="0 0 14 32" fill="none" stroke="#3fae9a" stroke-width="2.4"><path d="M7 1v28M2 23l5 7 5-7"/></svg>starts</span><span><svg viewBox="0 0 14 32" fill="none" stroke="#3fae9a" stroke-width="2.4"><path d="M7 1v28M2 23l5 7 5-7"/></svg>starts through TMLoader</span><span><svg viewBox="0 0 14 32" fill="none" stroke="#3fae9a" stroke-width="2.4"><path d="M7 1v28M2 23l5 7 5-7"/></svg>starts</span><span><svg viewBox="0 0 14 32" fill="none" stroke="#3fae9a" stroke-width="2.4"><path d="M7 1v28M2 23l5 7 5-7"/></svg>starts</span></div>
+
+<div class="row cols">
+ <div class="col">
+  <div><h2>Original, Sunrise, Nations ESWC</h2><div class="sub">the old games, 2003 to 2006</div></div>
+  <div class="loader">Loaded by the <b>Legacy Loader</b>, a dinput8.dll that comes with Horizon Client</div>
+  <div class="card mine"><img class="l" src="../images/ecosystem/client.png"><div><b>Horizon Client</b><p>In-game menu with plugins</p>
+   <div class="icons"><img src="../images/ecosystem/essentials.png"><img src="../images/ecosystem/tmx-browser.png"><img src="../images/ecosystem/tmx-upload.png"><img src="../images/ecosystem/wr-hunter.png"><img src="../images/ecosystem/input-display.png"><img src="../images/ecosystem/editor-tools.png"><img src="../images/ecosystem/scripts.png"><img src="../images/ecosystem/performance.png"><img src="../images/ecosystem/randomizer.png"></div></div></div>
+  <div class="card mine"><img class="l" src="../images/ecosystem/bingo.png"><div><b>Bingo plugin <span class="next">next version</span></b><p>Own card, or boards of 100tmx.com</p></div></div>
+  <div class="card mine"><img class="l" src="../images/ecosystem/tmvs.png"><div><b>TM Vibrant Shaders</b><p>As plugins in Horizon Client, or alone as d3d9.dll. Experimental here.</p></div></div>
+  <div class="card other"><div><b>Any other DLL mod <span class="next">next version</span></b><p>Goes into horizon\mods\ and loads next to the rest.</p></div></div>
+  <div class="note">Legacy Essentials also exists alone. Horizon Client already has it inside.</div>
+ </div>
+ <div class="col">
+  <div><h2>Nations and United Forever</h2><div class="sub">the original game, 2008</div></div>
+  <div class="loader">Loaded by <b>TMLoader</b>, the community's mod loader. It runs many mods at once.</div>
+  <div class="card mine"><img class="l" src="../images/ecosystem/client.png"><div><b>Horizon Client</b><p>Same menu, nearly the same plugins. Experimental here.</p>
+   <div class="icons"><img src="../images/ecosystem/tmx-browser.png"><img src="../images/ecosystem/tmx-upload.png"><img src="../images/ecosystem/wr-hunter.png"><img src="../images/ecosystem/input-display.png"><img src="../images/ecosystem/editor-tools.png"><img src="../images/ecosystem/scripts.png"><img src="../images/ecosystem/performance.png"><img src="../images/ecosystem/randomizer.png"></div></div></div>
+  <div class="card mine"><img class="l" src="../images/ecosystem/100tmx.png"><div><b>100 TMX Bingo Plugin</b><p>The older mod. Its bingo part comes to Horizon Client. <span class="next">next version</span></p></div></div>
+  <div class="card mine"><img class="l" src="../images/ecosystem/tmvs.png"><div><b>TM Vibrant Shaders</b><p>The full version: looks, weather, clips, video export</p></div></div>
+  <div class="card other"><svg class="vr" viewBox="0 0 38 38" fill="none" stroke="#c4cde0" stroke-width="2.4"><rect x="4" y="11" width="30" height="17" rx="5"/><path d="M14 28l3-5h4l3 5" /></svg><div><b>TrackMania Forever OpenXR</b><p>VR by jiink. Runs together with TM Vibrant Shaders.</p></div></div>
+  <div class="note">Other TMLoader mods: TMUnlimiter, Twinkie, Competition Patch and more.</div>
+ </div>
+ <div class="col">
+  <div><h2>OpenTMF</h2><div class="sub">my own open client for Nations and United Forever tracks</div></div>
+  <div class="loader"><b>No loader needed.</b> Reads the files of your installed game. Windows, Android, Linux.</div>
+  <div class="card mine"><img class="l" src="../images/ecosystem/opentmf.png"><div><b>Plugins</b><p>The same source code as in Horizon Client, built for OpenTMF</p>
+   <div class="icons"><img src="../images/ecosystem/tmx-browser.png"><img src="../images/ecosystem/wr-hunter.png"><img src="../images/ecosystem/input-display.png"><img src="../images/ecosystem/scripts.png"><img src="../images/ecosystem/randomizer.png"></div></div></div>
+  <div class="card mine"><img class="l" src="../images/ecosystem/opentmf.png"><div><b>Game modes</b><p>Kart Items, Portals, Co-op and more, only in OpenTMF</p></div></div>
+  <div class="card mine"><img class="l" src="../images/ecosystem/tmvs.png"><div><b>TM Vibrant Shaders</b><p>As a shader pack</p></div></div>
+  <div class="card other"><div><b>ForeverValidator</b><p>The original physics, by Skycrafter</p></div></div>
+  <div class="note">DLL mods made for the original game do not run here.</div>
+ </div>
+ <div class="col">
+  <div><h2>TrackMania 2, Turbo, 2020</h2><div class="sub">the newer games. Horizon Client does not run here.</div></div>
+  <div class="loader">Loaded as a <b>d3d11.dll</b> next to the exe. There can be only one in a game.</div>
+  <div class="card mine"><img class="l" src="../images/ecosystem/tmvs.png"><div><b>TM Vibrant Shaders</b><p>TrackMania 2 only</p></div></div>
+  <div class="card other"><svg class="vr" viewBox="0 0 38 38" fill="none" stroke="#c4cde0" stroke-width="2.4"><rect x="4" y="11" width="30" height="17" rx="5"/><path d="M14 28l3-5h4l3 5" /></svg><div><b>OpenXR mods by galolonca</b><p>VR for TrackMania 2 with Storm, for Turbo, and for 2020. The TrackMania 2 one has TM Vibrant Shaders built in.</p></div></div>
+  <div class="card other"><img class="l" src="../images/ecosystem/openplanet.png"><div><b>Openplanet</b><p>Plugins for these games. The launcher installs them too.</p></div></div>
+  <div class="note">In TrackMania 2 pick one: TM Vibrant Shaders, or the VR mod that has it inside.</div>
+ </div>
+</div>
+</body></html>
